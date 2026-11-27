@@ -483,28 +483,48 @@ def count_kernels():
     """Record in :data:`KERNELS_BUILT` every kernel modax builds from here on.
 
     modax builds a kernel once per process and set of options, whether numba
-    then compiles it or loads it from the disk cache, so the count does not
-    depend on the cache. Without modax's private ``_compile_kernel`` nothing
-    is counted and the budget test skips.
+    then compiles it or loads it from the disk cache: a miss of its cached
+    builders, ``make_graph_kernel`` (DISCO-EB's two blocks) and
+    ``make_generated_kernel`` (a single system). The count therefore does not
+    depend on the cache. Without those private builders nothing is counted
+    and the budget test skips.
     """
 
     import os
 
     try:
-        import modax._hierarchy as hierarchy
+        import modax._generated as generated
+        import modax._solve as solve
 
-        compile_kernel = hierarchy._compile_kernel
+        builders = {
+            "make_graph_kernel": generated.make_graph_kernel,
+            "make_generated_kernel": generated.make_generated_kernel,
+        }
+        for build in builders.values():
+            build.cache_info  # noqa: B018 -- a functools.cache, which the count reads
     except (ImportError, AttributeError):
         return False
-    if getattr(compile_kernel, "counting", False):
+    if getattr(builders["make_graph_kernel"], "counting", False):
         return True
 
-    def counting(*args, **kwargs):
-        KERNELS_BUILT.append(os.environ.get("PYTEST_CURRENT_TEST", "?").split(" ")[0])
-        return compile_kernel(*args, **kwargs)
+    def counted(build):
+        def counting(*args, **kwargs):
+            before = build.cache_info().misses
+            out = build(*args, **kwargs)
+            if build.cache_info().misses > before:
+                KERNELS_BUILT.append(
+                    os.environ.get("PYTEST_CURRENT_TEST", "?").split(" ")[0]
+                )
+            return out
 
-    counting.counting = True
-    hierarchy._compile_kernel = counting
+        counting.counting = True
+        counting.cache_info, counting.cache_clear = build.cache_info, build.cache_clear
+        return counting
+
+    for name, build in builders.items():
+        setattr(generated, name, counted(build))
+        if hasattr(solve, name):
+            setattr(solve, name, getattr(generated, name))
     return True
 
 
