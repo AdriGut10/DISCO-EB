@@ -37,6 +37,9 @@ To save memory, `solve_eb` will return only the quantities named in `keep`, such
 
 Any method defined on a component is a valid return quantity. The solve returns an array of shape 
 `n_cosmologies * len(keep) * n_k * n_a` numbers. You can use `jnp.unstack(values, axis=1)` to split the result by name.
+A quantity of the background alone (`tau`, `opacity`, `cs2`, `kappa`, the recombination states) is the same in every
+wave mode. The background saves it once per cosmology, and the result repeats it across the modes, unless the solve
+keeps nothing else.
 
 ## The matter power spectrum
 

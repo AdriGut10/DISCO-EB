@@ -236,6 +236,9 @@ class SplitKernels(NamedTuple):
     background block's save hook."""
     states: tuple[int, ...]
     """For every background state, in the joint model's order, its place in ``u``."""
+    output_names: tuple[str, ...]
+    """The names of ``outputs``, in order: what :func:`solve_eb` takes from the
+    background's own saves."""
     perturbations: Callable
     """``rhs(y, a, p, u)`` of the perturbation states."""
     n: int
@@ -299,6 +302,7 @@ def _joint_kernel(cosmology_model, extra):
         background_sparsity=_restrict(pattern, thermal),
         outputs=outputs,
         states=tuple(inputs.index(name) for name in states),
+        output_names=tuple(inputs),
         perturbations=perturbations,
         n=len(hierarchy_idx),
         sparsity=_restrict(pattern, hierarchy_idx),

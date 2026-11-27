@@ -762,8 +762,10 @@ def test_solve_eb_keeps_what_the_history_holds(monkeypatch):
     launch saves; the derived quantities (the comoving curvature perturbation,
     the shear, the expansion rate) are the components' equations compiled into
     the hook, checked here against the same equations evaluated on the host
-    over the saved history. The last scale factor is today, so the CDM and
-    baryon contrasts there give the batch's ``P(k)``.
+    over the saved history. The background's quantities (the conformal time,
+    the optical depth, the opacity) come from the background's own saves,
+    once per cosmology. The last scale factor is
+    today, so the CDM and baryon contrasts there give the batch's ``P(k)``.
     """
 
     from helpers import _solve_batch
@@ -810,8 +812,17 @@ def test_solve_eb_keeps_what_the_history_holds(monkeypatch):
         base = {name: row[:, col][:, None] for name, col in columns.items()}
         base.update(model.state_values(hist[:, ci]))
         base.update(a=SOLVE_EB_A[None, :], k=k_sorted[:, None])
-        R, alpha, aH = model.evaluate("R", "alpha", "aH", math=np, **base)
-        for name, expected in (("R", R), ("alpha", alpha), ("aH", aH)):
+        # The background's own saves give its states, the same in every mode.
+        for name in ("tau", "kappa"):
+            expected = hist[:, ci, :, model.index[name]]
+            np.testing.assert_array_equal(kept[ci, names.index(name)], expected)
+        # (the sound speed's matter temperature takes a branch, which the host's
+        # arrays do not evaluate)
+        R, alpha, aH, opacity = model.evaluate(
+            "R", "alpha", "aH", "opacity", math=np, **base
+        )
+        quantities = (("R", R), ("alpha", alpha), ("aH", aH), ("opacity", opacity))
+        for name, expected in quantities:
             j = names.index(name)
             # The kernel evaluates the quantity in single precision. Where its terms cancel
             # (R at high k after horizon entry) the difference from the host's double is the

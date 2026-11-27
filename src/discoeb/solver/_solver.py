@@ -80,7 +80,10 @@ def solve_eb(
         ``kappa_reio``) or a quantity the model provides, such as the
         comoving curvature perturbation ``R``, the shear ``alpha``, the
         expansion rate ``aH`` or the ``opacity``. Default: every element of
-        the perturbation state.
+        the perturbation state. A quantity of the background alone, one the
+        perturbations read of it (``tau``, ``opacity``, ``cs2``, the
+        recombination block's states), comes from the background's own
+        saves, once per cosmology, unless nothing else is kept.
     extra
         Components to append to the model for the hook: stateless
         :class:`~discoeb.components.Component` subclasses whose providers
@@ -203,19 +206,31 @@ def solve_eb(
             value = jnp.broadcast_to(jnp.asarray(moved[name], jnp.float64), (n_cosmo,))
             params = params.at[:, column].set(jnp.tile(value, n_k))
 
+    # A kept quantity of the background alone (the conformal time, the opacity,
+    # the optical depth) is the same in every wave mode, and the background
+    # block saves it once per cosmology. Stored by every mode, they were 3 of
+    # the 7 numbers a CMB source solve wrote per save and trajectory, 8 percent
+    # of its launch at 128 cosmologies. A solve that keeps nothing else stores
+    # them per mode as before.
+    background = prepared.kernels.output_names
+    shared = tuple(name for name in names if name in background)
+    own = tuple(name for name in names if name not in background) or names
+    if own is names:
+        shared = ()
     # the perturbations' outputs: their final state, then the kept quantities
-    _, (_, out) = _launch(
+    out_bg, (_, out) = _launch(
         prepared,
         params,
         prepared.y0,
         jax.lax.stop_gradient(a_grid),
         error_weights=error_weights,
-        save_hook=_keep_hook(prepared.cosmology_model, tuple(extra), names),
+        save_hook=_keep_hook(prepared.cosmology_model, tuple(extra), own),
         # the states the hook reads: the saves evaluate no others
         save_states=_hook_reads(
-            prepared.cosmology_model, tuple(extra), names, prepared.kernels.n
+            prepared.cosmology_model, tuple(extra), own, prepared.kernels.n
         ),
         save_history=False,
+        background_history=bool(shared),
         split_derivatives=split_derivatives,
         rtol=rtol,
         atol=atol,
@@ -226,8 +241,16 @@ def solve_eb(
     # Rows are k-major (row = k_idx * n_cosmo + cosmology_idx) and each hook
     # row save-major, so this reshape is a view. The transpose to
     # cosmology-major copies only the kept values.
-    values = out.reshape(n_k, n_cosmo, a_grid.shape[0], len(names))
+    values = out.reshape(n_k, n_cosmo, a_grid.shape[0], len(own))
     values = jnp.transpose(values[:, :, int(drop_first) :, :], (1, 3, 0, 2))
+    if shared:
+        # the background's outputs at every save, (n_cosmo, n_a, outputs), in every mode
+        saved = out_bg[1][:, int(drop_first) :]
+        kept = {name: values[:, i : i + 1] for i, name in enumerate(own)}
+        for name in shared:
+            column = saved[:, None, None, :, background.index(name)]
+            kept[name] = jnp.broadcast_to(column, (n_cosmo, 1, n_k, saved.shape[1]))
+        values = jnp.concatenate([kept[name] for name in names], axis=1)
     if np.any(prepared.order != np.arange(n_k)):
         values = values[:, :, jnp.asarray(np.argsort(prepared.order)), :]
     return values
