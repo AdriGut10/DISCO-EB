@@ -558,7 +558,14 @@ def _launch(
         # the conformal time and the optical depth feed nothing back, so the Jacobian
         # takes three sweeps and not five
         sparsity=kernels.background_sparsity,
-        method=method,
+        # The recombination rates are a right-hand side of some 3500 instructions over
+        # five states. Unrolled eight times, the step stalls on instruction fetches, and
+        # at a few cosmologies the wave modes wait for it.
+        method=m.Rodas5P(
+            lu_precision=lu_precision,
+            gains=m.PIDGains(pcoeff=0.3, icoeff=0.4),
+            stage_loop=True,
+        ),
         max_nodes=BACKGROUND_NODES,
         node_times=np.geomspace(A_START, 1.0, NODE_TIMES),
         # the wave modes read its nodes: its saves are only for a caller who asks

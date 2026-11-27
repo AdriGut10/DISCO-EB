@@ -302,6 +302,9 @@ solve_eb`).
   builds the rows and the initial state in JAX (one `jit` per model, wave
   number grid and batch size). The wave numbers must be concrete.
 - `_launch` runs one modax solve of two Rodas5P `Block`s. The background
+  steps its stages in a loop (`Rodas5P(stage_loop=True)`): unrolled, its
+  3500-instruction recombination rates stalled the step on instruction
+  fetches while the wave modes waited for its nodes. It
   integrates once per cosmology and publishes `u` at each of its steps and
   at `NODE_TIMES` scale factors inside them (modax's `node_times`), at most
   `BACKGROUND_NODES` nodes, with slopes. It saves at the two ends alone
