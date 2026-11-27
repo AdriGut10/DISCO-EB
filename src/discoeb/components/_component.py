@@ -1449,6 +1449,18 @@ class Equations:
 
         return bool(_depends(_TracedValues(self)[quantity]))
 
+    def state_reads(self, quantities: Sequence[str]) -> tuple[int, ...]:
+        """The state elements ``quantities`` depend on, increasing, by the trace of :meth:`sparsity`.
+
+        A quantity that is a state element reads itself.
+        """
+
+        traced = _TracedValues(self)
+        on: set[int] = set()
+        for q in quantities:
+            on |= {self.index[q]} if q in self.index else _depends(traced[q])
+        return tuple(sorted(j for j in on if j != MARKED))
+
     def _rate_dependencies(self, values):
         """``(state, element, what it depends on)`` of every contribution to a derivative, traced on ``values``."""
 

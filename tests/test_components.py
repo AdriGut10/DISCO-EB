@@ -380,6 +380,32 @@ def test_providers_of_inputs_alone_are_not_traced():
     assert model.evaluate("a", tau=2.7) == 3.0 and tables.calls == 1
 
 
+def test_state_reads_follow_the_providers():
+    """A quantity reads what its providers read, a state element itself, an input nothing."""
+
+    class Pair(Species):
+        u = State()
+        v = State(2)
+
+        def total(u, v):
+            return u + v[1]
+
+        @derivative("u")
+        def d_u(u):
+            return -u
+
+        @derivative("v")
+        def d_v(v, output):
+            output[0] = -v[0]
+            output[1] = -v[1]
+
+    model = Equations([Pair()])
+    assert model.state == ["u", "v_0", "v_1"]
+    assert model.state_reads(["total"]) == (0, 2)
+    assert model.state_reads(["v_0", "total"]) == (0, 1, 2)
+    assert model.state_reads(["k"]) == ()
+
+
 def test_a_branch_on_the_state_reads_every_input():
     """A provider that branches on the state depends on all it reads: a superset, never a miss."""
 

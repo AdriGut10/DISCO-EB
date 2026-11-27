@@ -486,6 +486,7 @@ def _launch(
     lu_precision="fp32",
     split_derivatives=False,
     save_hook=None,
+    save_states=None,
     save_history=True,
     return_stats=False,
     background_history=False,
@@ -510,7 +511,9 @@ def _launch(
     n_save, n)``, or the final state alone without ``save_history``, then
     the quantities of ``save_hook`` (a device function ``(y, a, p)`` of the
     joint state, :func:`build_keep_hook`) and the step counters with
-    ``return_stats``.
+    ``return_stats``. ``save_states``, the perturbation states the hook
+    reads (:func:`_hook_reads`), lets a solve without history evaluate
+    only those at a save.
 
     Differentiated, modax integrates the sensitivity columns in the same
     launches, with these settings, and the background's published nodes
@@ -562,7 +565,12 @@ def _launch(
         save_ends=not background_history,
     )
     if save_hook is not None:
-        save_hook = _split_hook(save_hook, n, kernels.states)
+        save_hook = _split_hook(
+            save_hook,
+            n,
+            kernels.states,
+            None if save_states is None else tuple(save_states),
+        )
     perturbations = m.Block(
         kernels.perturbations,
         reads=background,
@@ -570,6 +578,7 @@ def _launch(
         method=method,
         save_hook=save_hook,
         save_history=save_history,
+        save_states=save_states,
     )
     out_bg, out = m.solve(
         [background, perturbations],
@@ -595,13 +604,14 @@ def _launch(
 
 
 @functools.lru_cache(maxsize=None)
-def _split_hook(hook, n: int, states: tuple[int, ...]):
+def _split_hook(hook, n: int, states: tuple[int, ...], reads=None):
     """Return ``hook(y, a, p)`` of the joint state as a hook ``(y, a, p, u)`` of the perturbations and their inputs.
 
     ``hook`` is a device function such as :func:`build_keep_hook` returns.
     The joint state is the ``n`` perturbation states followed by the
     background's, and ``u`` holds each background state at its place in
-    ``states`` (:class:`SplitKernels`).
+    ``states`` (:class:`SplitKernels`). With ``reads``, the perturbation
+    states ``hook`` reads, the others are NaN, which ``hook`` never sees.
     """
 
     from ..components._component import _device_names
@@ -609,16 +619,28 @@ def _split_hook(hook, n: int, states: tuple[int, ...]):
     lines = [
         "def perturbation_hook(y, a, p, u):",
         f"    joint = cuda.local.array({n + len(states)}, float64)",
-        f"    for i in range({n}):",
-        "        joint[i] = y[i]",
+        *(
+            f"    joint[{i}] = y[{i}]"
+            if reads is None or i in reads
+            else f"    joint[{i}] = math.nan"
+            for i in range(n)
+        ),
         *(f"    joint[{n + i}] = u[{place}]" for i, place in enumerate(states)),
         "    return quantities(joint, a, p)",
     ]
     return _compile(
         "perturbation_hook",
         "\n".join(lines) + "\n",
-        {**_device_names(), "quantities": hook},
+        {**_device_names(), "math": math, "quantities": hook},
     )
+
+
+@functools.lru_cache(maxsize=None)
+def _hook_reads(model: type[Model], extra, names, n: int):
+    """The perturbation states the quantities ``names`` read, increasing, or ``None`` for none."""
+
+    reads = tuple(j for j in joint_model(model, extra).state_reads(names) if j < n)
+    return reads or None
 
 
 def build_keep_hook(model, names, layout: ParameterLayout):

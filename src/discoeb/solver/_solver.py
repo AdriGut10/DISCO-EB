@@ -22,6 +22,7 @@ from ._kernel import (
     PERTURB_MAX_STEPS,
     PERTURB_RTOL,
     _columns,
+    _hook_reads,
     _keep_hook,
     _launch,
     _prepare_solve,
@@ -210,6 +211,10 @@ def solve_eb(
         jax.lax.stop_gradient(a_grid),
         error_weights=error_weights,
         save_hook=_keep_hook(prepared.cosmology_model, tuple(extra), names),
+        # the states the hook reads: the saves evaluate no others
+        save_states=_hook_reads(
+            prepared.cosmology_model, tuple(extra), names, prepared.kernels.n
+        ),
         save_history=False,
         split_derivatives=split_derivatives,
         rtol=rtol,
