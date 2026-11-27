@@ -242,6 +242,8 @@ solve_eb`).
   steps resolve the derivative in `z_re`. The state and its weight make a
   solve slower, so a model adds it only when it needs `tau_reio` or that
   derivative (`LCDM.add(ReionizationDepth, name=...)`).
+- The rates take powers through shared logarithms (`exp(b * log(x))`, `x
+  sqrt(x)` for `x^1.5`): libdevice's `powf` dominated the block's step.
 - Hydrogen leaves Saha equilibrium by redshift (`Z_H_SAHA_END`, blended over
   `DZ_H_SAHA_BLEND`): RECFAST's switch on `x_H` is a jump in the Jacobian,
   which Rosenbrock steps overshot. Helium's switch tests the Saha fraction

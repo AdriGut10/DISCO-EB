@@ -165,7 +165,7 @@ class Fluid(Species):
             raise ValueError(f"a fluid's density omega = {omega} must not be negative")
 
     def density(self, omega, a, w):
-        return omega * a ** (-3.0 - 3.0 * w)
+        return omega * math.exp((-3.0 - 3.0 * w) * math.log(a))
 
     @contributes("rho")
     def rho_fluid(self, density):
@@ -694,10 +694,8 @@ class DarkEnergy(_DarkEnergyDensity):
 
     def rho_de(self, omega_de, a, w_DE_0, w_DE_a):
         """``omega_de`` times ``rho(a) / rho(1)`` of the CPL equation of state."""
-        return (
-            omega_de
-            * a ** (-3.0 * (1.0 + w_DE_0 + w_DE_a))
-            * math.exp(3.0 * (a - 1.0) * w_DE_a)
+        return omega_de * math.exp(
+            -3.0 * (1.0 + w_DE_0 + w_DE_a) * math.log(a) + 3.0 * (a - 1.0) * w_DE_a
         )
 
     @contributes("pressure")

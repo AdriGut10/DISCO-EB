@@ -313,8 +313,13 @@ def hydrogen_rate(x_H, xe, Tmat, z, n_H, Hz, T_cmb, Nnow, K_peebles):
     if z < Z_H_SAHA_END:
         fu = FUDGE_H
         one_minus_x_H = 1.0 - x_H
-        Tmat_1e4 = Tmat / 1.0e4
-        Rdown = 1.0e-19 * a_PPB * Tmat_1e4**b_PPB / (1.0 + c_PPB * Tmat_1e4**d_PPB)
+        ln_T = math.log(Tmat / 1.0e4)
+        Rdown = (
+            1.0e-19
+            * a_PPB
+            * math.exp(b_PPB * ln_T)
+            / (1.0 + c_PPB * math.exp(d_PPB * ln_T))
+        )
         CR_Tmat = CR * Tmat
         Rup = Rdown * (CR_Tmat * math.sqrt(CR_Tmat)) * math.exp(-CDB / Tmat)
         rate_diff = xe * x_H * n_H * Rdown - Rup * one_minus_x_H * math.exp(-CL / Tmat)
@@ -395,14 +400,14 @@ def helium_rate_equation(x_H, x_He, xe, Tmat, z, n_H, Hz, fHe):
     CR_Tmat_15 = CR_Tmat * math.sqrt(CR_Tmat)
     sq_0 = math.sqrt(Tmat / T_0)
     sq_1 = math.sqrt(Tmat / T_1)
-    Rdown_He = a_VF / (
-        sq_0 * (1.0 + sq_0) ** (1.0 - b_VF) * (1.0 + sq_1) ** (1.0 + b_VF)
-    )
+    ln_0 = math.log(1.0 + sq_0)
+    ln_1 = math.log(1.0 + sq_1)
+    Rdown_He = a_VF / (sq_0 * math.exp((1.0 - b_VF) * ln_0 + (1.0 + b_VF) * ln_1))
     Rup_He = 4.0 * Rdown_He * CR_Tmat_15 * math.exp(-CDB_He / Tmat)
     # single precision: the factor's inverse, so that the ratio below is of terms of order one
     inv_Boltz = math.exp(-min(70.0, Bfact / Tmat))
     Rdown_trip = a_trip / (
-        sq_0 * (1.0 + sq_0) ** (1.0 - b_trip) * (1.0 + sq_1) ** (1.0 + b_trip)
+        sq_0 * math.exp((1.0 - b_trip) * ln_0 + (1.0 + b_trip) * ln_1)
     )
     Rup_trip = (
         Rdown_trip
@@ -428,8 +433,12 @@ def helium_rate_equation(x_H, x_He, xe, Tmat, z, n_H, Hz, fHe):
     per_doppler = fHe * one_minus_x_He / Doppler_term
     if x_H < 0.9999999:
         # single precision: the constants as one factor (the quotient's parts are 1e25 and 1e21)
-        u_s = one_minus_x_H**0.86
-        AHcon = A2P_s * u_s / (u_s + 0.36 * (GAMMA_2PS * per_doppler) ** 0.86)
+        u_s = math.exp(0.86 * math.log(one_minus_x_H))
+        AHcon = (
+            A2P_s
+            * u_s
+            / (u_s + 0.36 * math.exp(0.86 * math.log(GAMMA_2PS * per_doppler)))
+        )
         K_He = (
             1.0 / ((A2P_s * pHe_s + AHcon) * (3.0e-10 * n_He_1_minus_x_He))
         ) * 1.0e-10
@@ -454,8 +463,13 @@ def helium_rate_equation(x_H, x_He, xe, Tmat, z, n_H, Hz, fHe):
     # hydrogen fraction floored so that it stays finite where it is off.
     with_continuum = 0.0 if x_H > 0.99999 else 1.0
     # the floor is below where the continuum term switches on (1 - x_H = 1e-5)
-    u_t = max(one_minus_x_H, 1.0e-6) ** 0.9
-    AHcon_t = A2P_t * u_t / (u_t + 0.66 * (GAMMA_2PT * per_doppler) ** 0.9) / 3.0
+    u_t = math.exp(0.9 * math.log(max(one_minus_x_H, 1.0e-6)))
+    AHcon_t = (
+        A2P_t
+        * u_t
+        / (u_t + 0.66 * math.exp(0.9 * math.log(GAMMA_2PT * per_doppler)))
+        / 3.0
+    )
     CfHe_t = (A2P_t * pHe_t + with_continuum * AHcon_t) * exp_CL_PSt
     # single precision: both terms underflow to zero below a few hundred kelvin, where the residual
     # x_He hovers at the 1e-8 switch, and 0 / 0 is NaN
@@ -599,9 +613,11 @@ class Recombination(Component):
         """CAMB's reionization step, zero if ``z_re = 0``."""
         inv_a = 1.0 / a
         z = inv_a - 1.0
-        y = (1.0 + z) ** 1.5
-        y_re = (1.0 + z_re) ** 1.5
-        delta_y = 0.75 * (1.0 + z_re) ** 0.5
+        root = math.sqrt(1.0 + z)
+        root_re = math.sqrt(1.0 + z_re)
+        y = (1.0 + z) * root
+        y_re = (1.0 + z_re) * root_re
+        delta_y = 0.75 * root_re
         step = logistic((y_re - y) / delta_y)
         he3 = logistic((3.5 - z) / 0.5)
         on = min(max(z_re, 0.0), 1.0)
