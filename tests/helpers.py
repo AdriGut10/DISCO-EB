@@ -642,6 +642,7 @@ def _solve_batch(model, cosmologies, k_values, a_save=None, **options):
         prepared.params,
         prepared.y0,
         jnp.asarray(a_save, dtype=jnp.float64),
+        background_history=True,
         **options,
     )
     # the background states are the joint state's last

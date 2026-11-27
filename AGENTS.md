@@ -300,8 +300,11 @@ solve_eb`).
   builds the rows and the initial state in JAX (one `jit` per model, wave
   number grid and batch size). The wave numbers must be concrete.
 - `_launch` runs one modax solve of two Rodas5P `Block`s. The background
-  integrates once per cosmology and publishes `u` at each of its steps, at
-  most `BACKGROUND_NODES` of them, with exact slopes. The perturbations of
+  integrates once per cosmology and publishes `u` at each of its steps and
+  at `NODE_TIMES` scale factors inside them (modax's `node_times`), at most
+  `BACKGROUND_NODES` nodes, with slopes. It saves at the two ends alone
+  (`save_ends`) unless the caller asks for its history (the tests' joint
+  history). The perturbations of
   every (wave mode, cosmology) pair read its cubic Hermite interpolant. Rows
   go `k_idx * n_cosmo + cosmology_idx`, and the highest wave modes launch
   first. `_error_weights` builds the error weights: named states or arrays,

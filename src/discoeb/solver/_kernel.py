@@ -89,13 +89,24 @@ def _parameter_layout(model: type[Model], extra) -> ParameterLayout:
     return ParameterLayout(columns, tuple((n, columns[n]) for n in held))
 
 
-BACKGROUND_NODES = 1024
-"""The most nodes a cosmology's background publishes for its wave modes: its start and its steps.
+BACKGROUND_NODES = 2048
+"""The most nodes a cosmology's background publishes for its wave modes: its start, its steps and :data:`NODE_TIMES`.
 
 Left to its error control the background takes about 210 steps, more when
-differentiated. Each node holds the published quantities and their exact
-slopes, and a wave mode reads the cubic Hermite between two. A cosmology
-that runs out stops, and its wave modes with it."""
+differentiated. Each node holds the published quantities and their slopes,
+and a wave mode reads the cubic Hermite between two. A cosmology that runs
+out stops, and its wave modes with it."""
+
+NODE_TIMES = 512
+"""Scale factors, geometric from :data:`A_START` to 1, at which the background also publishes inside its steps.
+
+Its steps follow the thermal states, and reionization, which only the
+optical depth integrates, does not shorten them: across it a wave mode read
+the opacity between nodes far apart, and EE at l = 18 came out 0.9 percent
+from CLASS. Nodes 0.03 apart in ln a, from the background's continuous
+extension, leave it 0.39 percent off (128 LCDM cosmologies, CLASS's modes),
+and keep every gap below the 0.04 a wave mode needs to converge. 1024 gain
+nothing and cost 8 ms of a batch of 128 spectra."""
 
 MAX_SENSITIVITY_STATE = 330
 """The most components one thread integrates in a sensitivity launch: the
@@ -477,6 +488,7 @@ def _launch(
     save_hook=None,
     save_history=True,
     return_stats=False,
+    background_history=False,
 ):
     """Solve the prepared batch: the background of every cosmology and the perturbations of every trajectory.
 
@@ -484,7 +496,7 @@ def _launch(
     background states of each cosmology once (the rows go as ``k_idx *
     n_cosmo + cosmology_idx``, so the first ``n_cosmo`` hold every
     cosmology) and publishes the perturbations' inputs at each of its steps
-    (:data:`BACKGROUND_NODES`). The second integrates the perturbations of
+    and at :data:`NODE_TIMES`. The second integrates the perturbations of
     every (wave mode, cosmology) pair as a ``(n_k, n_cosmo)`` ensemble, each
     reading its cosmology's background between those steps. modax runs the
     two in one launch. Every trajectory runs over the same span of the
@@ -492,11 +504,13 @@ def _launch(
     the error norm (:func:`_error_weights`).
 
     Returns ``(background, perturbations)``, the two blocks' outputs. The
-    background's are modax's, one per cosmology. The perturbations' are a
-    tuple in launch order: their history ``(n_traj, n_save, n)``, or the
-    final state alone without ``save_history``, then the quantities of
-    ``save_hook`` (a device function ``(y, a, p)`` of the joint state,
-    :func:`build_keep_hook`) and the step counters with ``return_stats``.
+    background's are modax's, one per cosmology, at the two ends of
+    ``t_span`` or, with ``background_history``, at every time of it. The
+    perturbations' are a tuple in launch order: their history ``(n_traj,
+    n_save, n)``, or the final state alone without ``save_history``, then
+    the quantities of ``save_hook`` (a device function ``(y, a, p)`` of the
+    joint state, :func:`build_keep_hook`) and the step counters with
+    ``return_stats``.
 
     Differentiated, modax integrates the sensitivity columns in the same
     launches, with these settings, and the background's published nodes
@@ -522,8 +536,8 @@ def _launch(
     y0, params, t_span = jnp.asarray(y0), jnp.asarray(params), jnp.asarray(t_span)
     columns = max(1, MAX_SENSITIVITY_STATE // n - 1)
     # One modax solve of two blocks: the background of every cosmology, which publishes the
-    # perturbations' inputs at each of its steps, and the perturbations of every (wave mode,
-    # cosmology) pair, a (n_k, n_cosmo) ensemble whose rows read their cosmology's. The
+    # perturbations' inputs at its steps and node times, and the perturbations of every
+    # (wave mode, cosmology) pair, a (n_k, n_cosmo) ensemble whose rows read their cosmology's. The
     # highest wave modes, which take the most steps, launch first: the last blocks to start
     # are then the short ones, and the launch ends without a tail of long lanes. The row is
     # (k, the cosmology's columns). The wave number varies across the wave modes alone,
@@ -543,6 +557,9 @@ def _launch(
         sparsity=kernels.background_sparsity,
         method=method,
         max_nodes=BACKGROUND_NODES,
+        node_times=np.geomspace(A_START, 1.0, NODE_TIMES),
+        # the wave modes read its nodes: its saves are only for a caller who asks
+        save_ends=not background_history,
     )
     if save_hook is not None:
         save_hook = _split_hook(save_hook, n, kernels.states)
