@@ -892,9 +892,7 @@ KERNEL_BUDGET = {"fast": 9, "all": 19}
 Fast, all LCDM's: ``P(k)`` plain, with one and with two sensitivity columns,
 ``DIAG_KEEP`` plain, the history, and ``REIO_KEEP`` of ``LCDM_REIO``, all
 with fused stages, and three more without: the test that compares two
-launches bit for bit turns ``FUSE_STAGES`` off. A
-kernel is compiled per number of save times too, so ``P(k)`` is always kept
-today alone and the other names on ``DIAG_A``. Slow
+launches bit for bit turns ``FUSE_STAGES`` off. Slow
 adds ``P(k)`` with five columns, the fp64-LU history, plain and one-column
 ``P(k)`` of ``W0WACDM`` and ``LCDM_MNU``, one column of ``LCDM_REIO``, plain
 and one column of ``LCDM_OUTSIDE``, and ``QCDM``."""

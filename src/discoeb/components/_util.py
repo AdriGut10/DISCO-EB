@@ -45,30 +45,27 @@ def generalized_gauss_laguerre_weights(n, alpha):
 
     # Each weight is the squared first component of its eigenvector times the
     # zeroth moment Γ(α+1).
-    if isinstance(alpha, int):
-        weights = (V[0, :] ** 2) * jax.scipy.special.factorial(alpha)
-    else:
-        weights = (V[0, :] ** 2) * jax.scipy.special.gamma(alpha + 1)
+    weights = (V[0, :] ** 2) * jax.scipy.special.gamma(alpha + 1)
 
     return nodes, weights
 
 
+CAMB_MOMENTUM_BINS = {
+    3: ((0.913201, 3.37517, 7.79184), (0.0687359, 3.31435, 2.29911)),
+    4: ((0.7, 2.62814, 5.90428, 12.0), (0.0200251, 1.84539, 3.52736, 0.289427)),
+    5: (
+        (0.583165, 2.0, 4.0, 7.26582, 13.0),
+        (0.0081201, 0.689407, 2.8063, 2.05156, 0.12681),
+    ),
+}
+"""CAMB's high-accuracy nodes and weights per ``nqmax``."""
+
+
 def _neutrino_momentum_bins(nqmax: int) -> tuple[jax.Array, jax.Array]:
     fermi_dirac_const = 7 * jnp.pi**4 / 120
-    if nqmax == 3:
-        q = jnp.array([0.913201, 3.37517, 7.79184])
-        dlfdlq = -q / (1 + jnp.exp(-q))
-        w = jnp.array([0.0687359, 3.31435, 2.29911]) / (-0.25 * dlfdlq)
-    elif nqmax == 4:
-        q = jnp.array([0.7, 2.62814, 5.90428, 12.0])
-        dlfdlq = -q / (1 + jnp.exp(-q))
-        w = jnp.array([0.0200251, 1.84539, 3.52736, 0.289427]) / (-0.25 * dlfdlq)
-    elif nqmax == 5:
-        q = jnp.array([0.583165, 2.0, 4.0, 7.26582, 13.0])
-        dlfdlq = -q / (1 + jnp.exp(-q))
-        w = jnp.array([0.0081201, 0.689407, 2.8063, 2.05156, 0.12681]) / (
-            -0.25 * dlfdlq
-        )
+    if nqmax in CAMB_MOMENTUM_BINS:
+        q, w = (jnp.array(v) for v in CAMB_MOMENTUM_BINS[nqmax])
+        w = w / (0.25 * q / (1 + jnp.exp(-q)))
     else:
         alpha = 1
         q, w = generalized_gauss_laguerre_weights(nqmax, alpha)

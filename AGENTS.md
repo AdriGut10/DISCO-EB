@@ -322,13 +322,13 @@ solve_eb`).
   `_keep_hook`) is a device function `(y, a, p)` of the joint state returning
   the named state elements and quantities, and `_split_hook` adapts it to the
   perturbation block's `(y, a, p, u)`. modax compiles one kernel per model,
-  settings, kept names, number of save times, sensitivity columns and LU
-  precision, tens of seconds plain and minutes with columns, and keeps it on
-  disk (`cache=True`).
+  settings, kept names, sensitivity columns and LU precision, tens of
+  seconds plain and minutes with columns, and keeps it on disk
+  (`cache=True`).
 - Derivatives: modax integrates a sensitivity column per tangent direction
   in both blocks, and the published nodes carry the background's
   derivatives. A thread holds at most `MAX_SENSITIVITY_STATE` = 330
-  components (five columns of LCDM's 50 perturbation states), and more
+  components (five columns of LCDM's 55 joint states), and more
   directions run in groups of that width, each in a thread of its own beside
   a copy of its trajectory. `split_derivatives=True` gives every direction
   such a thread: less work per thread and memory that does not grow with the
@@ -395,9 +395,9 @@ generalised Gauss-Laguerre rule above, cached per `NQMAX`.
   fast suite does not build. The fast suite has 127 tests, 14 on the GPU,
   and `-m ""` runs all 141, 28 on the GPU.
 - `test_the_suite_stays_within_its_kernel_budget` fails when a run built
-  more kernels than `KERNEL_BUDGET`. `helpers.count_kernels` wraps modax's
-  private `_compile_kernel`, which the current modax lacks, so the test
-  skips until it is pointed at the new entry point.
+  more kernels than `KERNEL_BUDGET`. `helpers.count_kernels` counts the
+  cache misses of modax's private builders `make_graph_kernel` and
+  `make_generated_kernel`, and the test skips without them.
 - Accuracy tests compare against CLASS (classy, dev group), computed on the
   fly. `tests/sweep.py` sweeps a fixed-seed Latin
   hypercube of 32 cosmologies per model against CLASS and a self-convergence

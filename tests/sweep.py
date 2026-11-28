@@ -40,8 +40,6 @@ MODEL_BOUNDS = {
 }
 """Each model's own parameters. ``w_DE_0 + w_DE_a`` stays below -0.2 in the box."""
 
-SWEEP_KEYS = (*BOUNDS, "w_DE_0", "w_DE_a", "m_nu")
-
 MATTER_THERMO_WEIGHT = 0.1
 """The thermal error weight of the P(k) solves, as ``_matter_power`` sets it."""
 
@@ -281,7 +279,7 @@ def _converged_matter_power(model, cosmology):
 
     ``solve_eb`` does not take ``lu_precision``, so this reads the CDM and
     baryon contrasts today off the history solve and weights them as
-    ``compute_matter_power_spectrum`` does. Also returns the loop steps.
+    ``matter_power_spectrum`` does. Also returns the loop steps.
     """
 
     from helpers import _solve_batch

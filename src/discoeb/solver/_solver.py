@@ -129,11 +129,10 @@ def solve_eb(
 
     Notes
     -----
-    The hook compiles once per model, set of names and number of save
-    times. Before the launch ``solve_eb`` computes only the parameter rows
-    and the initial states, in JAX, so it traces under ``jit``. Under
-    ``jit`` the model cannot check the cosmologies, since their values are
-    not known.
+    The hook compiles once per model and set of names. Before the launch
+    ``solve_eb`` computes only the parameter rows and the initial states, in
+    JAX, so it traces under ``jit``. Under ``jit`` the model cannot check the
+    cosmologies, since their values are not known.
 
     The returned values are differentiable in every parameter of the
     cosmologies under ``jax.jvp`` and ``jax.jacfwd``, with or without

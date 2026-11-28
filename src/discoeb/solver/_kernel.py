@@ -123,8 +123,9 @@ MAX_SENSITIVITY_STATE = 330
 state and its sensitivity columns. The driver reserves every resident
 thread's local memory, so this bounds the columns per thread, and modax
 splits a derivative along more directions into groups of one width, each
-in a thread of its own beside a copy of its trajectory. 330 is five columns of the 55-state LCDM system, which fills 9 GB of
-a 12 GB card. Seven exhaust it."""
+in a thread of its own beside a copy of its trajectory. 330 is five
+columns of the 55-state LCDM system, which fills 9 GB of a 12 GB card.
+Seven exhaust it."""
 
 
 def joint_model(model: type[Model], extra=()) -> Equations:

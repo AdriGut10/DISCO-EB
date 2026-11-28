@@ -430,13 +430,11 @@ MATTER_POWER_K = np.geomspace(1.0e-4, 1.0, 128, dtype=np.float64)
 
 # --- The kernels the GPU tests share.
 #
-# A kernel is compiled per (model, kept names, number of save times,
-# sensitivity columns, LU precision), 35 s to several minutes each, and that
-# is where a GPU run's time goes. The save times count because modax writes
-# the width of the hook's output row, names times saves, into the kernel. So
-# every GPU test keeps one of the two sets below (a model with states of its
-# own appends them), each at its own save times: PK_KEEP today alone, which
-# every derivative test keeps, and DIAG_KEEP on DIAG_A.
+# modax compiles a kernel per (model, kept names, sensitivity columns, LU
+# precision), 35 s to several minutes each, and that is where a GPU run's
+# time goes. So every GPU test keeps one of the two sets below (a model with
+# states of its own appends them): PK_KEEP, which every derivative test
+# keeps, and DIAG_KEEP. The save times do not enter the kernel.
 # ``test_the_suite_stays_within_its_kernel_budget`` counts the kernels.
 
 PK_KEEP = ("delta_c", "delta_b")
