@@ -352,9 +352,13 @@ solve_eb`).
 - Derivatives hold the scale factor fixed. `jax.jvp` costs one column,
   `jax.jacfwd` one per parameter, and over a batch take
   `jax.vmap(jax.jacfwd(f))` of one cosmology's function. Reverse mode
-  integrates a column per moving input of the solve and transposes, which
-  magnifies the integration error at low `k`: for a gradient wrap the
-  function in `modax.by_forward_mode`, with `jit` outside it.
+  goes through `modax.by_forward_mode(kept, independent_rows=True)` in
+  `solve_eb`: a forward column per moving parameter column, seeded in
+  every cosmology at once, which JAX transposes. modax's own reverse mode
+  would seed a unit column per initial state and row column, about 100 for
+  LCDM, which cancel at low `k`: the NUTS gradient of 2 massive-neutrino
+  cosmologies took 6.4 s that way and 0.68 s this way (8 cosmologies ran
+  out of memory before, 0.92 s now). `jit` must sit outside it.
 
 ### observables/power_spectrum.py
 

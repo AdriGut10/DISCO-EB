@@ -452,15 +452,31 @@ def test_solve_eb_derivatives(two_columns):
         ) / (2.0 * step)
         check(jac_theta[..., p], finite, step, key)
 
-    # Reverse mode through the solve integrates a column per initial state, and at low
-    # k those columns are large and cancel, so it differentiates in the parameters
-    # instead: the forward Jacobian above, which JAX transposes.
-    import modax
-
-    of_theta = modax.by_forward_mode(of_parameters)
-    grad = np.asarray(jax.grad(lambda t: jnp.sum(of_theta(t)))(theta))
+    # Reverse mode differentiates in the parameters as solve_eb takes them: a
+    # forward column per moving parameter column, which JAX transposes, with
+    # no wrapper around the function.
+    grad = np.asarray(jax.grad(lambda t: jnp.sum(of_parameters(t)))(theta))
     expected = jac_theta.reshape(-1, jac_theta.shape[-1]).sum(axis=0)
     np.testing.assert_allclose(grad, expected, rtol=1e-4)
+
+    # Over a batch the same columns, seeded in every cosmology at once, give
+    # each cosmology's gradient in its own parameters.
+    def of_batch(thetas):
+        batch = [
+            cosmologies_of(LCDM, {**fixed, **dict(zip(DIFFERENTIABLE_PARAMETERS, t))})
+            for t in thetas
+        ]
+        return solve_eb(batch, SOLVE_EB_K, a, keep=names)
+
+    other = theta * 1.01
+    grads = np.asarray(
+        jax.grad(lambda ts: jnp.sum(of_batch(ts)))(jnp.stack([theta, other]))
+    )
+    jac_other = np.asarray(jax.jacfwd(of_parameters)(other))
+    np.testing.assert_allclose(grads[0], expected, rtol=1e-4)
+    np.testing.assert_allclose(
+        grads[1], jac_other.reshape(-1, jac_other.shape[-1]).sum(axis=0), rtol=1e-4
+    )
 
     # Every key is differentiable, Y_He too (one direction: the kernel above).
     def of_helium(Y_He):

@@ -3,7 +3,7 @@
 It runs one modax launch over every (wave mode, cosmology) pair and
 records only the named quantities at the scale factors given. The
 values are differentiable in every parameter of the cosmologies, in forward
-mode.
+and reverse mode.
 """
 
 from collections.abc import Sequence
@@ -25,8 +25,10 @@ from ._kernel import (
     _hook_reads,
     _keep_hook,
     _launch,
+    _pack,
     _prepare_solve,
     density_parameters,
+    modax,
     parameter_layout,
 )
 
@@ -135,20 +137,20 @@ def solve_eb(
     cosmologies, since their values are not known.
 
     The returned values are differentiable in every parameter of the
-    cosmologies under ``jax.jvp`` and ``jax.jacfwd``, with or without
-    ``jit``. modax integrates one sensitivity column per tangent direction
-    in both blocks, the background's derivatives reach the perturbations
-    through the nodes it publishes, and each kept quantity's derivative is
-    stored beside it. Reverse mode (``jax.grad``, ``jax.vjp``,
-    ``jax.jacrev``) integrates a column per moving input of the solve, the
-    initial states included, and transposes the Jacobian. Those columns are
-    large and cancel at low ``k``, which magnifies their integration error,
-    so for a gradient wrap a function of the parameters in
-    ``modax.by_forward_mode``: a column per parameter, which JAX transposes.
-    ``jit`` must sit outside the reverse-mode transform. Over a batch, take
-    ``jax.vmap(jax.jacfwd(f))`` of a function of one cosmology, since
-    ``jacfwd`` of the batch would ask every cosmology for every other's
-    directions. The derivative holds the scale factor fixed, so it is the
+    cosmologies and every input, in forward and reverse mode. Under
+    ``jax.jvp`` and ``jax.jacfwd``, with or without ``jit``, modax
+    integrates one sensitivity column per tangent direction in both blocks,
+    the background's derivatives reach the perturbations through the nodes
+    it publishes, and each kept quantity's derivative is stored beside it.
+    Over a batch in forward mode take ``jax.vmap(jax.jacfwd(f))`` of a
+    function of one cosmology, since ``jacfwd`` of the batch would ask every
+    cosmology for every other's directions. Reverse mode (``jax.grad``,
+    ``jax.vjp``, ``jax.jacrev``) integrates one forward column per moving
+    parameter, seeded in every cosmology at once, since a cosmology's values
+    depend on its own parameters alone, and JAX transposes the result
+    (``modax.by_forward_mode`` with ``independent_rows``). A gradient over a
+    batch then costs what ``jax.jacfwd`` of one cosmology costs, and needs
+    no wrapper. ``jit`` must sit outside the reverse-mode transform. The derivative holds the scale factor fixed, so it is the
     derivative at fixed redshift. A parameter the solve never reads
     (``A_s``, ``n_s``, ``k_p``) has a zero derivative.
     """
@@ -179,12 +181,9 @@ def solve_eb(
 
     columns = _columns(dicts, model)
     prepared = _prepare_solve(model, dicts, k_values, extra, columns)
-    # A derivative reaches the launch through the parameter rows and the
-    # initial state, and modax integrates a sensitivity column along their
-    # tangent. The save times are held fixed.
     layout = prepared.layout
     n_k = len(prepared.k_sorted)
-    params = prepared.params
+    given = {}
     if inputs is not None:
         unknown = sorted(set(inputs) - {name for name, _ in layout.values})
         if unknown:
@@ -196,14 +195,6 @@ def solve_eb(
             name: jnp.broadcast_to(jnp.asarray(value, jnp.float64), (n_cosmo,))
             for name, value in inputs.items()
         }
-        # An input that is a parameter moves what the host computes from it
-        # (the opacity's prefactor with omega_b), unless that is given too.
-        own = {n: v for n, v in given.items() if n in columns}
-        moved = density_parameters({**columns, **own}, model=model, extra=extra)
-        moved.update(given)
-        for name, column in layout.values:
-            value = jnp.broadcast_to(jnp.asarray(moved[name], jnp.float64), (n_cosmo,))
-            params = params.at[:, column].set(jnp.tile(value, n_k))
 
     # A kept quantity of the background alone (the conformal time, the opacity,
     # the optical depth) is the same in every wave mode, and the background
@@ -216,40 +207,90 @@ def solve_eb(
     own = tuple(name for name in names if name not in background) or names
     if own is names:
         shared = ()
-    # the perturbations' outputs: their final state, then the kept quantities
-    out_bg, (_, out) = _launch(
-        prepared,
-        params,
-        prepared.y0,
-        jax.lax.stop_gradient(a_grid),
-        error_weights=error_weights,
-        save_hook=_keep_hook(prepared.cosmology_model, tuple(extra), own),
-        # the states the hook reads: the saves evaluate no others
-        save_states=_hook_reads(
-            prepared.cosmology_model, tuple(extra), own, prepared.kernels.n
-        ),
-        save_history=False,
-        background_history=bool(shared),
-        split_derivatives=split_derivatives,
-        rtol=rtol,
-        atol=atol,
-        first_step=first_step,
-        max_steps=max_steps,
-        thermo_weight=thermo_weight,
+    keys, given_keys = tuple(columns), tuple(given)
+    # The save times and an array of error weights go in as arguments, held
+    # fixed: under jit they are tracers, which the derivative rule below may
+    # not close over.
+    weights_array = isinstance(error_weights, jax.Array)
+    held = (jax.lax.stop_gradient(a_grid),) + (
+        (jax.lax.stop_gradient(error_weights),) if weights_array else ()
     )
-    # Rows are k-major (row = k_idx * n_cosmo + cosmology_idx) and each hook
-    # row save-major, so this reshape is a view. The transpose to
-    # cosmology-major copies only the kept values.
-    values = out.reshape(n_k, n_cosmo, a_grid.shape[0], len(own))
-    values = jnp.transpose(values[:, :, int(drop_first) :, :], (1, 3, 0, 2))
-    if shared:
-        # the background's outputs at every save, (n_cosmo, n_a, outputs), in every mode
-        saved = out_bg[1][:, int(drop_first) :]
-        kept = {name: values[:, i : i + 1] for i, name in enumerate(own)}
-        for name in shared:
-            column = saved[:, None, None, :, background.index(name)]
-            kept[name] = jnp.broadcast_to(column, (n_cosmo, 1, n_k, saved.shape[1]))
-        values = jnp.concatenate([kept[name] for name in names], axis=1)
+
+    def kept(*leaves):
+        """The kept values, ``(n_cosmologies, names, n_k, n_a)``, of the parameter columns and the inputs."""
+        n_cols, n_given = len(keys), len(given_keys)
+        cols = dict(zip(keys, leaves[:n_cols]))
+        given_now = dict(zip(given_keys, leaves[n_cols : n_cols + n_given]))
+        save_a, *rest = leaves[n_cols + n_given :]
+        weights = rest[0] if weights_array else error_weights
+        # A derivative reaches the launch through the parameter rows and the
+        # initial state, and modax integrates a sensitivity column along their
+        # tangent. The save times are held fixed.
+        params, y0 = _pack(
+            prepared.cosmology_model,
+            tuple(extra),
+            tuple(prepared.k_sorted.tolist()),
+            cols,
+        )
+        if given_now:
+            # An input that is a parameter moves what the host computes from it
+            # (the opacity's prefactor with omega_b), unless that is given too.
+            moved = density_parameters(
+                {**cols, **{n: v for n, v in given_now.items() if n in cols}},
+                model=model,
+                extra=extra,
+            )
+            moved.update(given_now)
+            for name, column in layout.values:
+                value = jnp.broadcast_to(
+                    jnp.asarray(moved[name], jnp.float64), (n_cosmo,)
+                )
+                params = params.at[:, column].set(jnp.tile(value, n_k))
+        # the perturbations' outputs: their final state, then the kept quantities
+        out_bg, (_, out) = _launch(
+            prepared,
+            params,
+            y0,
+            save_a,
+            error_weights=weights,
+            save_hook=_keep_hook(prepared.cosmology_model, tuple(extra), own),
+            # the states the hook reads: the saves evaluate no others
+            save_states=_hook_reads(
+                prepared.cosmology_model, tuple(extra), own, prepared.kernels.n
+            ),
+            save_history=False,
+            background_history=bool(shared),
+            split_derivatives=split_derivatives,
+            rtol=rtol,
+            atol=atol,
+            first_step=first_step,
+            max_steps=max_steps,
+            thermo_weight=thermo_weight,
+        )
+        # Rows are k-major (row = k_idx * n_cosmo + cosmology_idx) and each hook
+        # row save-major, so this reshape is a view. The transpose to
+        # cosmology-major copies only the kept values.
+        values = out.reshape(n_k, n_cosmo, save_a.shape[0], len(own))
+        values = jnp.transpose(values[:, :, int(drop_first) :, :], (1, 3, 0, 2))
+        if shared:
+            # the background's outputs at every save, (n_cosmo, n_a, outputs), in every mode
+            saved = out_bg[1][:, int(drop_first) :]
+            by_name = {name: values[:, i : i + 1] for i, name in enumerate(own)}
+            for name in shared:
+                column = saved[:, None, None, :, background.index(name)]
+                by_name[name] = jnp.broadcast_to(
+                    column, (n_cosmo, 1, n_k, saved.shape[1])
+                )
+            values = jnp.concatenate([by_name[name] for name in names], axis=1)
+        return values
+
+    # Reverse mode takes a forward column per moving parameter column, seeded
+    # in every cosmology at once: a cosmology's values depend on its own row
+    # alone. modax's own reverse mode would seed a unit column per initial
+    # state and row column, which cancel at low k and magnify their error.
+    values = modax().by_forward_mode(kept, independent_rows=True)(
+        *columns.values(), *given.values(), *held
+    )
     if np.any(prepared.order != np.arange(n_k)):
         values = values[:, :, jnp.asarray(np.argsort(prepared.order)), :]
     return values
