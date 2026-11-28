@@ -30,11 +30,10 @@ Douglas Scott.
 from __future__ import annotations
 
 import math
-import os
 
 from jax.typing import ArrayLike
 
-from ._component import Component, Parameter, State, derivative, float32, float64
+from ._component import Component, Parameter, State, derivative
 from .gravity import H100_SQ
 
 # RECFAST's physical and atomic constants (PDG 2023 where noted).
@@ -107,6 +106,10 @@ CB1 = (
 CB1_He1 = const_h * const_c * L_He1_ion / const_kB  # CB1 for HeI ionization potential
 
 CR = 2.0 * math.pi * (const_me / const_h) * (const_kB / const_h)
+T_SAHA = 2.7255  # a reference temperature in K: the Saha factor's T_cmb^1.5 is taken relative to it
+INV_C15_SAHA = 1.0 / (
+    CR * T_SAHA * math.sqrt(CR * T_SAHA)
+)  # 1 / (CR T_SAHA)^1.5, about 2e-24
 CK = Lalpha**3 / (8.0 * math.pi)
 CK_He = Lalpha_He**3 / (8.0 * math.pi)
 CL = const_c * const_h / (const_kB * Lalpha)
@@ -140,13 +143,14 @@ DZ_H_SAHA_BLEND = 50.0
 """Half-width in redshift of the blend from the Saha slope into the rate
 equation (CLASS's ``recfast_delta_z_full_H_recombination``)."""
 
-THERMO_ERROR_WEIGHT = float(os.environ.get("DISCO_THERMO_WEIGHT", "1.0"))
-"""Weight of ``tau`` and the three RECFAST states in the error norm of the
-recombination block's steps, which keep their error below ``rtol / weight``.
-The block takes its own steps ahead of the hierarchy, so the weight sets the
-thermal state's accuracy and the number of RECFAST evaluations and leaves
-the hierarchy's steps unchanged. ``P(k)`` does not change between 0.3 and 100. A weight of
-0 leaves the block's steps uncontrolled."""
+THERMO_ERROR_WEIGHT = 1.0
+"""Weight of the background states (``tau``, RECFAST's three and ``kappa``)
+in the error norm of the background block's steps, which keep their error
+below ``rtol / weight``. The block takes its own steps ahead of the
+perturbations, so the weight sets the thermal history's accuracy and the
+number of RECFAST evaluations and leaves the perturbations' steps unchanged.
+``P(k)`` does not change between 0.3 and 100. A weight of 0 leaves the
+block's steps uncontrolled."""
 
 REIO_ERROR_WEIGHT = 1.0e4
 """Weight of ``kappa_reio`` (:class:`ReionizationDepth`) in the error norm.
@@ -170,42 +174,38 @@ DENS_FAC_PER_OMEGAB = const_dens_fac
 """The same and the hydrogen density's factor per unit ``omega_b = Omega_b
 h^2``, the baryon density the kernel holds."""
 
-FP32_MATH = os.environ.get("DISCO_THERMO_FP32_MATH", "1") == "1"
-"""Evaluate the exponentials, fractional powers and logarithms of RECFAST's
-rates in single precision. On by default, ``DISCO_THERMO_FP32_MATH=0`` keeps
-them double. The equations stay the same, the functions are good to 1e-7
-instead of 1e-16, and they run on a card whose fp64 transcendentals run at
-1/64 rate. This applies only where the argument range allows it.
-``(CR T)^{3/2}`` reaches 1e42 and the Boltzmann factor ``e^{680}``, so those
-stay double. The ``e^{-E/T}`` factors stay inside fp32's range wherever the
-term they weight matters. The scale factor the block publishes to the
-hierarchy stays double: single precision rounds ``ln a`` and turns ``a`` into
-a staircase in the parameters, and the hierarchy reads its quintic
-interpolant (:meth:`Recombination.a`). The powers of the reionization step
-are single precision. In double they cost 7 percent of a P(k) batch, and the
-step matters only where the opacity is too small for its rounding to show."""
+GAMMA_2PS = (
+    3.0
+    * A2P_s
+    * const_c**2
+    / (
+        math.sqrt(math.pi)
+        * sigma_He_2Ps
+        * 8.0
+        * math.pi
+        * const_c
+        * L_He_2p
+        * (const_c * L_He_2p) ** 2
+    )
+)
+GAMMA_2PT = (
+    3.0
+    * A2P_t
+    * const_c**2
+    / (
+        math.sqrt(math.pi)
+        * sigma_He_2Pt
+        * 8.0
+        * math.pi
+        * const_c
+        * L_He_2Pt
+        * (const_c * L_He_2Pt) ** 2
+    )
+)
 
-if FP32_MATH:
+INV_8PI_L_HE_2PT_3 = 1.0 / (8.0 * math.pi * L_He_2Pt**3)
 
-    def exp_(x):
-        return float64(math.exp(float32(x)))
-
-    def pow_(x, y):
-        return float64(float32(x) ** float32(y))
-
-    def log_(x):
-        return float64(math.log(float32(x)))
-
-else:
-
-    def exp_(x):
-        return math.exp(x)
-
-    def pow_(x, y):
-        return x**y
-
-    def log_(x):
-        return math.log(x)
+T_HE_2ST_ION = const_h * const_c * L_He2St_ion / const_kB
 
 
 def saha_slope(z, T_cmb, Nnow, E_ion, offset, g_factor, f_factor):
@@ -218,14 +218,42 @@ def saha_slope(z, T_cmb, Nnow, E_ion, offset, g_factor, f_factor):
     """
 
     T = T_cmb * (1.0 + z)
-    CR_T = CR * T
-    phi = CR_T * math.sqrt(CR_T) / Nnow / (1.0 + z) ** 3
-    R = g_factor * phi * exp_(-E_ion / T)
+    # Single precision: (CR T)^1.5 / (1 + z)^3 as (CR T_cmb)^1.5 / (1 + z)^1.5. The quotient rule on the
+    # original forms 1e29 * 1e9, at float32's limit, though the value is 1e16.
+    CR_T0 = CR * T_cmb
+    w = 1.0 + z
+    phi = CR_T0 * math.sqrt(CR_T0) / Nnow * (1.0 / w) * (1.0 / math.sqrt(w))
+    R = g_factor * phi * math.exp(-E_ion / T)
     slope = 0.0
-    if R > 1.0e-20 and T <= E_ion * 0.1:
+    if R > 1.0 and T <= E_ion * 0.1:
+        # Single precision: the same fraction in r = 1 / R, x = 2 f / (s + 1 + o r) with
+        # s = sqrt((1 + o r)^2 + 4 f r). Every term is of order one, where alpha^2 reaches 1e25
+        # and the derivative of the quotient below 1e50, past float32's range.
+        # r as a product, not as 1 / R: R reaches 1e14 here, and the second derivative of the
+        # quotient divides by R^4. The temperature enters relative to T_SAHA, so that the powers
+        # of CR T_cmb (1e16) are constants. The bounds keep a speculated evaluation of this
+        # branch finite.
+        t0 = T_cmb / T_SAHA
+        r = (
+            (Nnow * (INV_C15_SAHA / g_factor))
+            * (w * math.sqrt(w))
+            / (t0 * math.sqrt(t0))
+            * math.exp(min(E_ion / T, 60.0))
+        )
+        r = min(r, 1.0)
+        # E / (T_cmb w^2) as a product of reciprocals: differentiated twice in the scale factor,
+        # the quotient by T_cmb w^2 (1e9 at z = 2e4) forms terms of 1e42
+        dlnR = -1.5 / w + (E_ion / T_cmb) * (1.0 / w) * (1.0 / w)
+        lead = 1.0 + offset * r
+        root = math.sqrt(lead * lead + 4.0 * f_factor * r)
+        denom = root + lead
+        ddenom = (lead * offset + 2.0 * f_factor) / root + offset
+        slope = 2.0 * f_factor / (denom * denom) * ddenom * r * dlnR
+    elif R > 1.0e-20 and T <= E_ion * 0.1:
+        R = min(R, 1.0)  # as above
         alpha = R + offset
         beta = R * f_factor
-        dR = R * (-1.5 / (1.0 + z) + E_ion / (T_cmb * (1.0 + z) ** 2))
+        dR = R * (-1.5 / w + (E_ion / T_cmb) * (1.0 / w) * (1.0 / w))
         discr = alpha * alpha + 4.0 * beta
         if discr < 1.0e-35:
             root = math.sqrt(1.0e-35)
@@ -250,11 +278,27 @@ def saha_fraction(z, T_cmb, Nnow, E_ion, offset, g_factor, f_factor):
     """
 
     T = T_cmb * (1.0 + z)
-    CR_T = CR * T
-    phi = CR_T * math.sqrt(CR_T) / Nnow / (1.0 + z) ** 3
-    R = g_factor * phi * exp_(-E_ion / T)
+    # Single precision: (CR T)^1.5 / (1 + z)^3 as (CR T_cmb)^1.5 / (1 + z)^1.5. The quotient rule on the
+    # original forms 1e29 * 1e9, at float32's limit, though the value is 1e16.
+    CR_T0 = CR * T_cmb
+    w = 1.0 + z
+    phi = CR_T0 * math.sqrt(CR_T0) / Nnow * (1.0 / w) * (1.0 / math.sqrt(w))
+    R = g_factor * phi * math.exp(-E_ion / T)
     frac = f_factor
-    if T <= E_ion * 0.1:
+    if R > 1.0 and T <= E_ion * 0.1:
+        # as in saha_slope: r as a product
+        t0 = T_cmb / T_SAHA
+        r = (
+            (Nnow * (INV_C15_SAHA / g_factor))
+            * (w * math.sqrt(w))
+            / (t0 * math.sqrt(t0))
+            * math.exp(min(E_ion / T, 60.0))
+        )
+        r = min(r, 1.0)
+        lead = 1.0 + offset * r
+        frac = 2.0 * f_factor / (math.sqrt(lead * lead + 4.0 * f_factor * r) + lead)
+    elif T <= E_ion * 0.1:
+        R = min(R, 1.0)
         alpha = R + offset
         beta = R * f_factor
         frac = 2.0 * beta / (math.sqrt(alpha * alpha + 4.0 * beta) + alpha)
@@ -270,22 +314,25 @@ def hydrogen_rate(x_H, xe, Tmat, z, n_H, Hz, T_cmb, Nnow, K_peebles):
         fu = FUDGE_H
         one_minus_x_H = 1.0 - x_H
         Tmat_1e4 = Tmat / 1.0e4
-        Rdown = (
-            1.0e-19
-            * a_PPB
-            * pow_(Tmat_1e4, b_PPB)
-            / (1.0 + c_PPB * pow_(Tmat_1e4, d_PPB))
-        )
+        Rdown = 1.0e-19 * a_PPB * Tmat_1e4**b_PPB / (1.0 + c_PPB * Tmat_1e4**d_PPB)
         CR_Tmat = CR * Tmat
-        Rup = Rdown * (CR_Tmat * math.sqrt(CR_Tmat)) * exp_(-CDB / Tmat)
-        rate_diff = xe * x_H * n_H * Rdown - Rup * one_minus_x_H * exp_(-CL / Tmat)
+        Rup = Rdown * (CR_Tmat * math.sqrt(CR_Tmat)) * math.exp(-CDB / Tmat)
+        rate_diff = xe * x_H * n_H * Rdown - Rup * one_minus_x_H * math.exp(-CL / Tmat)
         K_Lambda_n_1_minus_x_H = K_peebles * Lambda * n_H * one_minus_x_H
         denom_term = (
             1.0 / fu
             + K_Lambda_n_1_minus_x_H / fu
             + K_peebles * Rup * n_H * one_minus_x_H
         )
-        f0 = rate_diff * (1.0 + K_Lambda_n_1_minus_x_H) / (Hz * (1.0 + z) * denom_term)
+        # 1 / H for H in 1/s, 1e-18 to 1e-6, scaled to order one as in every rate. Single
+        # precision: the quotient rule squares the divisor, twice for a second derivative, and
+        # H^4 is below the smallest float32.
+        f0 = (
+            rate_diff
+            * (1.0 + K_Lambda_n_1_minus_x_H)
+            * ((1.0 / (Hz * 1.0e13)) * 1.0e13)
+            / ((1.0 + z) * denom_term)
+        )
         if z > Z_H_SAHA_END - 2.0 * DZ_H_SAHA_BLEND:
             s_blend = (Z_H_SAHA_END - z) / (2.0 * DZ_H_SAHA_BLEND)
             w_full = s_blend * s_blend * (3.0 - 2.0 * s_blend)
@@ -318,11 +365,14 @@ def helium_rate(x_H, x_He, xe, Tmat, z, a, n_H, Hz, T_cmb, Nnow, fHe):
         saha_fraction(z, T_cmb, Nnow, CB1_He1, 1.0, 4.0, fHe)
         + saha_fraction(z, T_cmb, Nnow, const_EionHe12s, 1.0 + fHe, 1.0, fHe)
     ) / fHe
+    # Two two-way merges, not one three-way: Enzyme's forward pass left the rate equation's tangent
+    # as `poison` in the three-way phi of the single-precision build, and the Jacobian lost the row.
+    use_saha = saha_x > 0.9 or a < 3.0e-4
     f1 = 0.0
-    if saha_x > 0.9 or a < 3.0e-4:
-        f1 = saha
-    elif x_He >= 1.0e-8:
+    if x_He >= 1.0e-8 and not use_saha:
         f1 = helium_rate_equation(x_H, x_He, xe, Tmat, z, n_H, Hz, fHe)
+    if use_saha:
+        f1 = saha
     return f1
 
 
@@ -335,7 +385,8 @@ def helium_rate_equation(x_H, x_He, xe, Tmat, z, n_H, Hz, fHe):
     tau`` overflow or 0/0. The NaN stalls the block at ``max_steps``.
     """
 
-    Hz_z_term = Hz * (1.0 + z)
+    iH = (1.0 / (Hz * 1.0e13)) * 1.0e13  # 1 / H, scaled as in hydrogen_rate
+    inv_Hz_z = iH / (1.0 + z)
     n_He = fHe * n_H
     one_minus_x_He = max(1.0 - x_He, 1.0e-6)
     one_minus_x_H = 1.0 - x_H
@@ -345,100 +396,91 @@ def helium_rate_equation(x_H, x_He, xe, Tmat, z, n_H, Hz, fHe):
     sq_0 = math.sqrt(Tmat / T_0)
     sq_1 = math.sqrt(Tmat / T_1)
     Rdown_He = a_VF / (
-        sq_0 * pow_(1.0 + sq_0, 1.0 - b_VF) * pow_(1.0 + sq_1, 1.0 + b_VF)
+        sq_0 * (1.0 + sq_0) ** (1.0 - b_VF) * (1.0 + sq_1) ** (1.0 + b_VF)
     )
-    Rup_He = 4.0 * Rdown_He * CR_Tmat_15 * exp_(-CDB_He / Tmat)
-    He_Boltz = math.exp(min(680.0, Bfact / Tmat))
+    Rup_He = 4.0 * Rdown_He * CR_Tmat_15 * math.exp(-CDB_He / Tmat)
+    # single precision: the factor's inverse, so that the ratio below is of terms of order one
+    inv_Boltz = math.exp(-min(70.0, Bfact / Tmat))
     Rdown_trip = a_trip / (
-        sq_0 * pow_(1.0 + sq_0, 1.0 - b_trip) * pow_(1.0 + sq_1, 1.0 + b_trip)
+        sq_0 * (1.0 + sq_0) ** (1.0 - b_trip) * (1.0 + sq_1) ** (1.0 + b_trip)
     )
     Rup_trip = (
         Rdown_trip
-        * exp_(-const_h * const_c * L_He2St_ion / (const_kB * Tmat))
+        * math.exp(
+            -T_HE_2ST_ION / Tmat
+        )  # single precision: (k_B T)^2 is below the smallest float32
         * CR_Tmat_15
         * (4.0 / 3.0)
     )
 
-    tauHe_s = A2P_s * CK_He * 3.0 * n_He_1_minus_x_He / Hz
-    pHe_s = (1.0 - exp_(-tauHe_s)) / tauHe_s
+    tauHe_s = A2P_s * CK_He * 3.0 * n_He_1_minus_x_He * iH
+    pHe_s = (1.0 - math.exp(-tauHe_s)) / tauHe_s
     Doppler_term = math.sqrt(
         2.0 * const_kB * Tmat / (const_mH * const_mHe_mH * const_c**2)
     )
+    # Single precision, second derivatives: the quotient rule applied twice divides by the fourth
+    # power of a divisor. K_He's is of order 1e10 and Doppler (1 - x_H) of order 1e-12, and both
+    # fourth powers leave float32's range, which turned the helium row of every second-order sweep
+    # into NaN through helium recombination. So K_He's divisor is scaled to order one. The
+    # continuum terms A / (1 + c gamma^p) with gamma = g / (1 - x_H) are written as
+    # A u^p / (u^p + c g^p) for u = 1 - x_H: gamma reaches 1e10 where hydrogen starts to recombine,
+    # and its derivatives in x_H times A overflow, while u^p and g^p stay of order one.
+    per_doppler = fHe * one_minus_x_He / Doppler_term
     if x_H < 0.9999999:
-        Doppler_2p = const_c * L_He_2p * Doppler_term
-        gamma_2Ps = (
-            3.0
-            * A2P_s
-            * fHe
-            * one_minus_x_He
-            * const_c**2
-            / (
-                math.sqrt(math.pi)
-                * sigma_He_2Ps
-                * 8.0
-                * math.pi
-                * Doppler_2p
-                * one_minus_x_H
-                * (const_c * L_He_2p) ** 2
-            )
-        )
-        AHcon = A2P_s / (1.0 + 0.36 * pow_(gamma_2Ps, 0.86))
-        K_He = 1.0 / ((A2P_s * pHe_s + AHcon) * 3.0 * n_He_1_minus_x_He)
+        # single precision: the constants as one factor (the quotient's parts are 1e25 and 1e21)
+        u_s = one_minus_x_H**0.86
+        AHcon = A2P_s * u_s / (u_s + 0.36 * (GAMMA_2PS * per_doppler) ** 0.86)
+        K_He = (
+            1.0 / ((A2P_s * pHe_s + AHcon) * (3.0e-10 * n_He_1_minus_x_He))
+        ) * 1.0e-10
     else:
-        K_He = 1.0 / (A2P_s * pHe_s * 3.0 * n_He_1_minus_x_He)
+        K_He = (1.0 / (A2P_s * pHe_s * (3.0e-10 * n_He_1_minus_x_He))) * 1.0e-10
 
-    rate_diff_He = xe * x_He * n_H * Rdown_He - Rup_He * one_minus_x_He * exp_(
+    rate_diff_He = xe * x_He * n_H * Rdown_He - Rup_He * one_minus_x_He * math.exp(
         -CL_He / Tmat
     )
-    K_He_Lambda = K_He * Lambda_He * n_He_1_minus_x_He * He_Boltz
-    He_denom_term = 1.0 + K_He * (Lambda_He + Rup_He) * n_He_1_minus_x_He * He_Boltz
-    f1 = rate_diff_He * (1.0 + K_He_Lambda) / (Hz_z_term * He_denom_term)
+    He_num_term = inv_Boltz + K_He * Lambda_He * n_He_1_minus_x_He
+    He_denom_term = inv_Boltz + K_He * (Lambda_He + Rup_He) * n_He_1_minus_x_He
+    f1 = rate_diff_He * He_num_term * inv_Hz_z / He_denom_term
 
-    tauHe_t = A2P_t * n_He_1_minus_x_He * 3.0 / (8.0 * math.pi * Hz * L_He_2Pt**3)
-    pHe_t = (1.0 - exp_(-tauHe_t)) / tauHe_t
-    exp_CL_PSt = exp_(-CL_PSt / Tmat)
-    if x_H > 0.99999:
-        CfHe_t = A2P_t * pHe_t * exp_CL_PSt
-    else:
-        Doppler_2Pt = const_c * L_He_2Pt * Doppler_term
-        gamma_2Pt = (
-            3.0
-            * A2P_t
-            * fHe
-            * one_minus_x_He
-            * const_c**2
-            / (
-                math.sqrt(math.pi)
-                * sigma_He_2Pt
-                * 8.0
-                * math.pi
-                * Doppler_2Pt
-                * one_minus_x_H
-                * (const_c * L_He_2Pt) ** 2
-            )
-        )
-        AHcon_t = A2P_t / (1.0 + 0.66 * pow_(gamma_2Pt, 0.9)) / 3.0
-        CfHe_t = (A2P_t * pHe_t + AHcon_t) * exp_CL_PSt
-    CfHe_t = CfHe_t / (Rup_trip + CfHe_t)
+    # single precision: the constant as a reciprocal. Enzyme squares a divisor, and (1.2e23)^2
+    # overflows: the tangent then came out zero and the Jacobian lost the helium row.
+    tauHe_t = A2P_t * n_He_1_minus_x_He * 3.0 * iH * INV_8PI_L_HE_2PT_3
+    pHe_t = (1.0 - math.exp(-tauHe_t)) / tauHe_t
+    exp_CL_PSt = math.exp(-CL_PSt / Tmat)
+    # Single precision: no branch. With the two forms of CfHe_t merged at an if / else, Enzyme's
+    # forward pass returned zero for the tangent of everything downstream (the value was right), and
+    # the Jacobian lost the helium row. The continuum term is weighted in instead, its neutral
+    # hydrogen fraction floored so that it stays finite where it is off.
+    with_continuum = 0.0 if x_H > 0.99999 else 1.0
+    # the floor is below where the continuum term switches on (1 - x_H = 1e-5)
+    u_t = max(one_minus_x_H, 1.0e-6) ** 0.9
+    AHcon_t = A2P_t * u_t / (u_t + 0.66 * (GAMMA_2PT * per_doppler) ** 0.9) / 3.0
+    CfHe_t = (A2P_t * pHe_t + with_continuum * AHcon_t) * exp_CL_PSt
+    # single precision: both terms underflow to zero below a few hundred kelvin, where the residual
+    # x_He hovers at the 1e-8 switch, and 0 / 0 is NaN
+    # (a floor of 1e-9: the fourth power of 1e-15 is not a float32, and both terms are of order
+    # one or more while the helium fraction still moves)
+    CfHe_t = CfHe_t / (Rup_trip + CfHe_t + 1.0e-9)
     trip_rate_diff = (
         xe * x_He * n_H * Rdown_trip
-        - one_minus_x_He * 3.0 * Rup_trip * exp_(-const_h_c_L_He_2St_kB / Tmat)
+        - one_minus_x_He * 3.0 * Rup_trip * math.exp(-const_h_c_L_He_2St_kB / Tmat)
     )
-    f1 = f1 + trip_rate_diff * CfHe_t / Hz_z_term
+    f1 = f1 + trip_rate_diff * CfHe_t * inv_Hz_z
     return f1
 
 
 def peebles_K(Hz, zred):
     """The Peebles ``K`` with the Gaussian fudges of Rubino-Martin et al. (2010)."""
 
-    log_z_term = log_(1.0 + zred)
+    log_z_term = math.log(1.0 + zred)
     return (
         CK
-        / Hz
+        * ((1.0 / (Hz * 1.0e13)) * 1.0e13)
         * (
             1.0
-            + AGauss1 * exp_(-(((log_z_term - zGauss1) / wGauss1) ** 2))
-            + AGauss2 * exp_(-(((log_z_term - zGauss2) / wGauss2) ** 2))
+            + AGauss1 * math.exp(-(((log_z_term - zGauss1) / wGauss1) ** 2))
+            + AGauss2 * math.exp(-(((log_z_term - zGauss2) / wGauss2) ** 2))
         )
     )
 
@@ -454,11 +496,15 @@ def matter_temperature_rate(Tmat, xe, fHe, zred, Hz, T_cmb):
     z_term = 1.0 + zred
     inv_z = 1.0 / z_term
     Trad = T_cmb * z_term
-    compton = CT * Trad**4 * xe / (1.0 + xe + fHe)  # 1 / timeTh
-    inv_timeH = 1.5 * Hz
+    # single precision: the Compton rate over H, with T^2 / H as one factor. T^4 alone is 3e28 at the
+    # start and its second derivative in a, which the sound speed's interpolant takes, 1e43.
+    T2 = Trad * Trad
+    compton_over_H = (
+        CT * T2 * (T2 * ((1.0 / (Hz * 1.0e13)) * 1.0e13)) * xe / (1.0 + xe + fHe)
+    )  # timeH / timeTh, up to 1.5
     locked = Tmat * inv_z
-    full = compton * (Tmat - Trad) / Hz * inv_z + 2.0 * locked
-    w_full = 1.0 if inv_timeH >= H_frac * compton else 0.0  # timeTh >= H_frac timeH
+    full = compton_over_H * (Tmat - Trad) * inv_z + 2.0 * locked
+    w_full = 1.0 if 1.5 >= H_frac * compton_over_H else 0.0  # timeTh >= H_frac timeH
     return w_full * full + (1.0 - w_full) * locked
 
 
@@ -466,16 +512,16 @@ def logistic(x):
     """``(1 + tanh x) / 2 = 1 / (1 + e^{-2x})``, a smooth step.
 
     Goes through ``exp`` because Enzyme has no forward rule for libdevice's
-    ``tanh``, and runs in single precision when the rates' transcendentals
-    do. The exponent is capped at 30, so the step reads ``1e-13`` instead of
-    ``0`` where it is off. The cap keeps the exponential's derivatives finite,
-    which the sensitivity sweeps multiply by tangents of order a thousand in
-    single precision. A cap of 80 (``e^80 = 5e34``) sits at the edge of single
-    precision: the second-order sweep overflows to infinity and turns the
-    optical depth's sensitivity into NaN.
+    ``tanh``. The exponent is capped at 18, so the step reads ``1.5e-8``
+    instead of ``0`` where it is off. The cap keeps the exponential's
+    derivatives finite in single precision, which the sensitivity sweeps
+    multiply by tangents of order a thousand: the quotient rule applied twice
+    divides by ``(1 + e)^4``, ``1e52`` at a cap of 30, and at a cap of 80 the
+    second-order sweep overflows to infinity and turns the optical depth's
+    sensitivity into NaN.
     """
 
-    return 1.0 / (1.0 + exp_(min(-2.0 * x, 30.0)))
+    return 1.0 / (1.0 + math.exp(min(-2.0 * x, 18.0)))
 
 
 # The component
@@ -514,16 +560,15 @@ class Recombination(Component):
     the solve divides every rate by ``a'``,
     :class:`~discoeb.components._component.Equations`). It starts from the
     radiation era's closed form, and its value today is the conformal age.
-    ``thermo`` holds RECFAST's three states,
-    whose rates in ``z`` convert with ``dz/dtau = -aH / a``. ``kappa`` is
-    ``int_{tau_start}^tau kappa' dtau``, from which the hook of
-    :mod:`discocmb.cmb` forms the visibility
-    ``kappa'(tau) exp(-(kappa(tau_0) - kappa(tau)))``. The hierarchy reads
-    ``a``, ``opacity``
-    (``kappa' = x_e n_H sigma_T a``, with reionization) and ``cs2`` (from
-    ``T_m`` and its own rate, no spline derivative). Nothing marks these
-    states as the background: their rates read no wave number, and
-    :meth:`Equations.stages <discoeb.components._component.Equations.stages>` finds that.
+    ``thermo`` holds RECFAST's three states, whose rates in ``z`` convert
+    with ``dz/dtau = -aH / a``. ``kappa`` integrates the opacity ``kappa'``
+    from ``a = 6e-4`` on, and DISCO-CMB forms the visibility ``kappa'(tau)
+    exp(-(kappa(tau_0) - kappa(tau)))`` from it. The perturbations read
+    ``tau``, the ``opacity`` (``kappa' = x_e n_H sigma_T a``, with
+    reionization) and ``cs2`` (from ``T_m`` and its own rate, no spline
+    derivative). Nothing marks these states as the background: their rates
+    read no wave number, and :meth:`Equations.stages
+    <discoeb.components._component.Equations.stages>` finds that.
     """
 
     tau = State(initial=_tau_initial)
@@ -554,11 +599,9 @@ class Recombination(Component):
         """CAMB's reionization step, zero if ``z_re = 0``."""
         inv_a = 1.0 / a
         z = inv_a - 1.0
-        # fp32 under FP32_MATH, unlike ``a``. The step matters only where the
-        # opacity is too small for the rounding to show.
-        y = pow_(1.0 + z, 1.5)
-        y_re = pow_(1.0 + z_re, 1.5)
-        delta_y = 0.75 * pow_(1.0 + z_re, 0.5)
+        y = (1.0 + z) ** 1.5
+        y_re = (1.0 + z_re) ** 1.5
+        delta_y = 0.75 * (1.0 + z_re) ** 0.5
         step = logistic((y_re - y) / delta_y)
         he3 = logistic((3.5 - z) / 0.5)
         on = min(max(z_re, 0.0), 1.0)
@@ -646,8 +689,13 @@ class Recombination(Component):
         output[2] = dTm_dz * dz_dtau
 
     @derivative("kappa")
-    def optical_depth(self, opacity):
-        return opacity
+    def optical_depth(self, opacity, a):
+        # single precision: kappa starts at a = 6e-4 (z = 1666), where the optical depth to today is
+        # about a hundred. Integrated from the start it reaches 1e6, whose float32 spacing is 0.06,
+        # and the visibility needs kappa(tau_0) - kappa(tau) to 1e-4 through recombination. Before
+        # that exp(-(kappa(tau_0) - kappa)) is zero either way.
+        on = 1.0 if a > 6.0e-4 else 0.0
+        return opacity * on
 
 
 class ReionizationDepth(Component):

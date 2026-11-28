@@ -339,8 +339,9 @@ class Photons(Species):
 
     def rho_g(self, omega_g, a):
         inv_a = 1.0 / a
-        inv_a2 = inv_a * inv_a
-        return omega_g * inv_a2 * inv_a2
+        return (
+            omega_g * inv_a * inv_a * inv_a * inv_a
+        )  # single precision: (1/a^2)^2 overflows in its second derivative
 
     @contributes("rho", "rho_radiation")
     def rho_photons(self, rho_g):
@@ -447,8 +448,9 @@ class MasslessNeutrinos(Species):
 
     def rho_ur(self, omega_ur, a):
         inv_a = 1.0 / a
-        inv_a2 = inv_a * inv_a
-        return omega_ur * inv_a2 * inv_a2
+        return (
+            omega_ur * inv_a * inv_a * inv_a * inv_a
+        )  # single precision: (1/a^2)^2 overflows in its second derivative
 
     @contributes("rho", "rho_radiation", "rho_free_streaming")
     def rho_neutrinos(self, rho_ur):
@@ -559,8 +561,9 @@ class MassiveNeutrinos(Species):
     def rho_nu_massless(self, omega_nu_flavour, N_mnu, a):
         """The density the flavours would have without their mass."""
         inv_a = 1.0 / a
-        inv_a2 = inv_a * inv_a
-        return omega_nu_flavour * N_mnu * inv_a2 * inv_a2
+        return (
+            omega_nu_flavour * N_mnu * inv_a * inv_a * inv_a * inv_a
+        )  # single precision: (1/a^2)^2 overflows in its second derivative
 
     @contributes("rho")
     def rho_nu(self, rho_nu_massless, rhonu):

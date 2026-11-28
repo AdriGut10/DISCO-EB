@@ -19,9 +19,11 @@ class ThomsonScattering(Interaction):
     monopole, which does not scatter, gets no contribution.
     """
 
-    def photbar(self, rho_g, rho_b):
-        """The photon-to-baryon density ratio ``rho_gamma / rho_b``."""
-        return rho_g / rho_b
+    def photbar(self, rho_g, rho_b, a):
+        # single precision: both densities times a^3 first. The quotient rule on rho_g / rho_b forms
+        # (rho_g / a) * rho_b, 1e48 at the start.
+        a3 = a * a * a
+        return (rho_g * a3) / (rho_b * a3)
 
     def slip(self, theta_b, theta_g):
         return theta_b - theta_g
