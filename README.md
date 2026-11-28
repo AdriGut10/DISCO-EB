@@ -72,7 +72,7 @@ R = values[:, 0]  # (2, 64, 100): cosmologies, wave modes, scale factors
 ```
 
 Cosmologies are described by their physical density parameters, `omega_b`, `omega_c` and
-`omega_de` ($\omega = \Omega h^2$), or by their density fractions, `Omega_m`, `Omega_b` and `Omega_de` ($\Omega = \rho / \rho_\text{crit}$) using `from_density_parameters`. All work is fused into a single set of ODE solves, with no background or thermal history interpolation tables. The solver is JIT-compiled and runs on the GPU, so it is fast and differentiable in the cosmological parameters. Users can choose which quantities to keep at which times, and the GPU kernel evaluates them on the fly. The integration runs using a [modax](https://github.com/lawrenceberry/modax) Rodas5P GPU kernel.
+`omega_de` ($\omega = \Omega h^2$), or by the density fractions `Omega_m` and `Omega_b` ($\Omega = \rho / \rho_\text{crit}$) and the Hubble constant `H_0` using `from_density_parameters`. One GPU solve integrates the background and recombination once per cosmology and the perturbations of every wave mode against them, so nothing is tabulated before the solve. The solver is JIT-compiled and runs on the GPU, so it is fast and differentiable in the cosmological parameters. Users can choose which quantities to keep at which times, and the GPU kernel evaluates them on the fly. The integration runs using a [modax](https://github.com/lawrenceberry/modax) Rodas5P GPU kernel.
 
 <!-- end:quickstart -->
 
