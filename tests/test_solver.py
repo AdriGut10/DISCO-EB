@@ -755,7 +755,7 @@ SOLVE_EB_A = DIAG_A[1:]
 
 
 @pytest.mark.gpu
-def test_solve_eb_keeps_what_the_history_holds():
+def test_solve_eb_keeps_what_the_history_holds(monkeypatch):
     """The hooked launch records exactly what the full history evaluates to.
 
     State elements are copied from the same dense-output states the history
@@ -770,9 +770,12 @@ def test_solve_eb_keeps_what_the_history_holds():
 
     from discoeb.components.recombination import THERMO_ERROR_WEIGHT
     from discoeb.models import LCDM
+    from discoeb.solver import _kernel
     from discoeb.solver._kernel import A_START, parameter_layout
     from discoeb.solver._solver import solve_eb
 
+    # two kernels integrate bit for bit alike only with the stages unfused
+    monkeypatch.setattr(_kernel, "FUSE_STAGES", False)
     cosmologies = _perturbed_cosmologies(2)
     names = DIAG_KEEP
     values = solve_eb(
@@ -872,11 +875,13 @@ def test_solve_eb_comoving_curvature_is_conserved_outside_the_horizon():
 # --- The kernels a run builds.
 
 
-KERNEL_BUDGET = {"fast": 6, "all": 16}
+KERNEL_BUDGET = {"fast": 9, "all": 19}
 """The kernels a run may build: the fast suite's, and every test's.
 
 Fast, all LCDM's: ``P(k)`` plain, with one and with two sensitivity columns,
-``DIAG_KEEP`` plain, the history, and ``REIO_KEEP`` of ``LCDM_REIO``. A
+``DIAG_KEEP`` plain, the history, and ``REIO_KEEP`` of ``LCDM_REIO``, all
+with fused stages, and three more without: the test that compares two
+launches bit for bit turns ``FUSE_STAGES`` off. A
 kernel is compiled per number of save times too, so ``P(k)`` is always kept
 today alone and the other names on ``DIAG_A``. Slow
 adds ``P(k)`` with five columns, the fp64-LU history, plain and one-column

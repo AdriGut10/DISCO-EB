@@ -301,7 +301,10 @@ solve_eb`).
   u)` and pattern. `_prepare_solve` validates the cosmologies and `_pack`
   builds the rows and the initial state in JAX (one `jit` per model, wave
   number grid and batch size). The wave numbers must be concrete.
-- `_launch` runs one modax solve of two Rodas5P `Block`s. The background
+- `_launch` runs one modax solve of two Rodas5P `Block`s. The perturbations
+  fuse their stages (`fuse_stages`, `FUSE_STAGES`): with every index of a
+  stage literal the stage vectors live in registers and ptxas spills, 20 to
+  35 percent faster at large batches. The background
   steps its stages in a loop (`Rodas5P(stage_loop=True)`): unrolled, its
   3500-instruction recombination rates stalled the step on instruction
   fetches while the wave modes waited for its nodes. It

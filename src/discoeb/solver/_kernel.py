@@ -108,6 +108,16 @@ extension, leave it 0.39 percent off (128 LCDM cosmologies, CLASS's modes),
 and keep every gap below the 0.04 a wave mode needs to converge. 1024 gain
 nothing and cost 8 ms of a batch of 128 spectra."""
 
+FUSE_STAGES = True
+"""Whether the perturbations take each stage's right-hand side straight into its rows (modax's ``fuse_stages``).
+
+With every index of a stage a literal, the compiler keeps the stage vectors
+in registers and lets ptxas spill what it must, in place of arrays in local
+memory: at 128 cosmologies the LCDM P(k) ran 24.3 -> 18.1 ms, the spectra
+192 -> 154 ms, the massive neutrinos' P(k) 248 -> 197 ms. Two launches
+compiled differently then no longer integrate bit for bit alike, so a test
+that compares them turns it off."""
+
 MAX_SENSITIVITY_STATE = 330
 """The most components one thread integrates in a sensitivity launch: the
 state and its sensitivity columns. The driver reserves every resident
@@ -526,10 +536,12 @@ def _launch(
 
     m = modax()
     kernels, model = prepared.kernels, prepared.model
-    method = m.Rodas5P(
-        lu_precision=lu_precision, gains=m.PIDGains(pcoeff=0.3, icoeff=0.4)
-    )
     n = kernels.n  # the perturbation states, then the background's
+    method = m.Rodas5P(
+        lu_precision=lu_precision,
+        gains=m.PIDGains(pcoeff=0.3, icoeff=0.4),
+        fuse_stages=FUSE_STAGES,
+    )
     n_traj = np.shape(y0)[0]
     n_k = len(prepared.k_sorted)
     n_cosmo = n_traj // n_k
