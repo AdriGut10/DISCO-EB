@@ -5,6 +5,95 @@ Releases are cut by python-semantic-release from the Conventional Commits on
 
 <!-- version list -->
 
+## v2.2.0 (2026-11-28)
+
+### Bug Fixes
+
+- **solver**: Sample the background between steps
+  ([`759f70b`](https://github.com/cosmo-sims/DISCO-EB/commit/759f70b092a5492f86068132ec2bcf5894aa048d))
+
+### Continuous Integration
+
+- Release from the upstream repository only
+  ([`2b3082d`](https://github.com/cosmo-sims/DISCO-EB/commit/2b3082dfe394818e6519443e45467f3c92cef55d))
+
+### Documentation
+
+- Describe the solver as it stands
+  ([`ab9ef4c`](https://github.com/cosmo-sims/DISCO-EB/commit/ab9ef4ce88f1d04da5fc8d1ba5fda21645ba46f0))
+
+- Describe what Equations does and its use
+  ([`c7f410d`](https://github.com/cosmo-sims/DISCO-EB/commit/c7f410d2831685541c223498b75c8825c555669c))
+
+- Drop the BENCHMARKS.md pointer
+  ([`493732a`](https://github.com/cosmo-sims/DISCO-EB/commit/493732a94ba8f3821677820ff6e2bd9ae1ff035d))
+
+- Remove BENCHMARKS.md
+  ([`36ea576`](https://github.com/cosmo-sims/DISCO-EB/commit/36ea576c632b1d48da03dd91a72e8269f6cfdea8))
+
+- Restructure the site like modax's
+  ([`09feee9`](https://github.com/cosmo-sims/DISCO-EB/commit/09feee911bea0b1601aa97028d8ab6614720236b))
+
+- Shorten the README and docs landing page
+  ([`810f468`](https://github.com/cosmo-sims/DISCO-EB/commit/810f468f41c66902313fa49d18db2ae605587e33))
+
+- Shorten the usage pages
+  ([`b85654a`](https://github.com/cosmo-sims/DISCO-EB/commit/b85654aab1a35050785da146086ea3223226addc))
+
+- **api**: Split pages, show package docstrings
+  ([`9824665`](https://github.com/cosmo-sims/DISCO-EB/commit/982466502518f3c8dd4ea5034aba96977945e965))
+
+- **examples**: Rename notebooks, reuse helpers
+  ([`a7aeff0`](https://github.com/cosmo-sims/DISCO-EB/commit/a7aeff06b418d8f25e0b0033c46ae48d0b6da14d))
+
+### Features
+
+- **solver**: Reverse mode in the parameters
+  ([`a1f3640`](https://github.com/cosmo-sims/DISCO-EB/commit/a1f364099d8faf5fc53ab5e074d44225863f42b8))
+
+- **solver**: Solve background and modes apart
+  ([`20efd38`](https://github.com/cosmo-sims/DISCO-EB/commit/20efd3810eadb56b9ca3c71d81fa1169722b0160))
+
+### Performance Improvements
+
+- **components**: Keep the rates in float32 range
+  ([`c31a5d2`](https://github.com/cosmo-sims/DISCO-EB/commit/c31a5d27f48df1c8dd7ec55dc0f5f0076da5095c))
+
+- **components**: Take powers through shared logs
+  ([`40db63b`](https://github.com/cosmo-sims/DISCO-EB/commit/40db63b3ab2918fa5b2283e07b249c54d8dbed5e))
+
+- **solver**: Fuse the perturbations' stages
+  ([`1e08458`](https://github.com/cosmo-sims/DISCO-EB/commit/1e08458e99cc3f7e2044e7057a8825aa4bbf0972))
+
+- **solver**: Keep background quantities once
+  ([`d355d6e`](https://github.com/cosmo-sims/DISCO-EB/commit/d355d6e64b5914d17afe4d789f6106dbb684620f))
+
+- **solver**: Loop the background block's stages
+  ([`790efe8`](https://github.com/cosmo-sims/DISCO-EB/commit/790efe82478d8328554fcdd1984f61c78b614066))
+
+- **solver**: Save only the states the hook reads
+  ([`9dbec34`](https://github.com/cosmo-sims/DISCO-EB/commit/9dbec344a15a20a9265de92e467a870160f637e2))
+
+### Refactoring
+
+- Drop the double-precision option
+  ([`d7d4a9a`](https://github.com/cosmo-sims/DISCO-EB/commit/d7d4a9aa8fe4fd69f130014a8f780859a8d8156f))
+
+- Hoist methods of parameters to the host
+  ([`b0c890f`](https://github.com/cosmo-sims/DISCO-EB/commit/b0c890fc8a3b61aaf9152ea7af77592a4d0f646e))
+
+- Infer parameter columns from signatures
+  ([`b8884f4`](https://github.com/cosmo-sims/DISCO-EB/commit/b8884f44749664bbc1876ed904b0fdcf232cc525))
+
+- Tabulate CAMB's bins, fix stale notes
+  ([`202cd5f`](https://github.com/cosmo-sims/DISCO-EB/commit/202cd5fab3af986a83910c55b10b382420b34552))
+
+### Testing
+
+- Count kernels as modax's builder misses
+  ([`5390ed9`](https://github.com/cosmo-sims/DISCO-EB/commit/5390ed9dfa4ec60d1262b1986c067b1f4bc9922a))
+
+
 ## v2.1.0 (2026-11-19)
 
 ### Bug Fixes
