@@ -5,6 +5,24 @@ Releases are cut by python-semantic-release from the Conventional Commits on
 
 <!-- version list -->
 
+## v2.2.1 (2026-11-28)
+
+### Build System
+
+- **deps**: Require modax-solvers 0.7.0
+  ([`387c695`](https://github.com/cosmo-sims/DISCO-EB/commit/387c6950ce7984584d6c076a32bb54ecd0cf7db0))
+
+### Performance Improvements
+
+- Drop massive neutrinos from step control
+  ([`8259fb1`](https://github.com/cosmo-sims/DISCO-EB/commit/8259fb1dcf08e530ce189b22dc14f069367fbca9))
+
+### Refactoring
+
+- **components**: Split RECFAST from its base
+  ([`8097fcb`](https://github.com/cosmo-sims/DISCO-EB/commit/8097fcb2f10ccb104a59b55a9a3df9a353976e3b))
+
+
 ## v2.2.0 (2026-11-28)
 
 ### Bug Fixes
