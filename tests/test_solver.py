@@ -612,7 +612,8 @@ def test_components_from_outside_leave_the_solve_unchanged():
     np.testing.assert_allclose(
         split["tau"][..., late], plain["tau"][..., late], rtol=1e-5
     )
-    # The same equations and initial state; the fp32 LU tells the columns apart.
+    # The same equations and initial state: only single-precision rounding tells the
+    # columns apart.
     np.testing.assert_allclose(split["delta_x"], split["delta_c"], rtol=1e-5)
     np.testing.assert_allclose(split["y_delta"], split["delta_c"], rtol=1e-5)
     # The initial states agree (the growing mode's om sums rho_matter, which
@@ -886,14 +887,14 @@ def test_solve_eb_comoving_curvature_is_conserved_outside_the_horizon():
 # --- The kernels a run builds.
 
 
-KERNEL_BUDGET = {"fast": 9, "all": 19}
+KERNEL_BUDGET = {"fast": 9, "all": 18}
 """The kernels a run may build: the fast suite's, and every test's.
 
 Fast, all LCDM's: ``P(k)`` plain, with one and with two sensitivity columns,
 ``DIAG_KEEP`` plain, the history, and ``REIO_KEEP`` of ``LCDM_REIO``, all
 with fused stages, and three more without: the test that compares two
 launches bit for bit turns ``FUSE_STAGES`` off. Slow
-adds ``P(k)`` with five columns, the fp64-LU history, plain and one-column
+adds ``P(k)`` with five columns, plain and one-column
 ``P(k)`` of ``W0WACDM`` and ``LCDM_MNU``, one column of ``LCDM_REIO``, plain
 and one column of ``LCDM_OUTSIDE``, and ``QCDM``."""
 

@@ -263,23 +263,21 @@ CONVERGENCE_COSMOLOGIES = {
 """One cosmology per model for the self-convergence test: Planck 2018, with
 a CPL fluid that stays above -1, or one massive species of 0.06 eV."""
 
-TIGHT = {"rtol": 1.0e-7, "atol": 1.0e-9, "lu_precision": "fp64", "max_steps": 200_000}
+TIGHT = {"rtol": 1.0e-7, "atol": 1.0e-9, "max_steps": 200_000}
 """Solver settings of the converged reference: 1000 times tighter than the defaults."""
 
-TIGHT_FP32 = {"rtol": 1.0e-6, "atol": 1.0e-8, "max_steps": 200_000}
-"""The converged reference on the default kernel: 100 times tighter, the
-default fp32 LU. The fp64-LU kernel is one more to compile per model, so
-LCDM alone has it (:data:`FP64_REFERENCE`)."""
+TIGHTER = {"rtol": 1.0e-6, "atol": 1.0e-8, "max_steps": 200_000}
+"""The converged reference of the models outside :data:`TIGHTEST`: 100 times tighter."""
 
-FP64_REFERENCE = ("lcdm",)
+TIGHTEST = ("lcdm",)
 
 
 def _converged_matter_power(model, cosmology):
     """``P(k)`` at :data:`SWEEP_K` at :data:`TIGHT` settings, from the final state.
 
-    ``solve_eb`` does not take ``lu_precision``, so this reads the CDM and
-    baryon contrasts today off the history solve and weights them as
-    ``matter_power_spectrum`` does. Also returns the loop steps.
+    This reads the CDM and baryon contrasts today off the history solve and
+    weights them as ``matter_power_spectrum`` does. Also returns the loop
+    steps.
     """
 
     from helpers import _solve_batch
@@ -307,8 +305,7 @@ Measured 2026-11-13 over 64 modes: 1.9e-4 (LCDM, at k = 0.011), 1.3e-4
 (W0WACDM, k = 0.005), 1.8e-4 (LCDM_MNU, k = 0.019), median 1.8e-5, and
 1.4e-5 above k = 0.3. The converged solve differs from CLASS by 3.4e-3 to
 3.6e-3 like the default one, so the CLASS gap is not the solver's tolerance.
-The tight solve takes 3000 (LCDM) to 13000 (LCDM_MNU) steps, and the
-three tests 117 s, mostly compiling the fp64-LU kernels: ``pytest -m slow``.
+The tight solve takes 3000 (LCDM) to 13000 (LCDM_MNU) steps: ``pytest -m slow``.
 """
 
 
@@ -324,21 +321,19 @@ was not confirmed."""
 def check_self_convergence(name):
     """A default-tolerance ``P(k)`` agrees with a converged solve.
 
-    For LCDM 1000 times tighter with the fp64 LU (:data:`TIGHT`), for the
-    other models 100 times tighter on their own kernel (:data:`TIGHT_FP32`).
+    For LCDM 1000 times tighter (:data:`TIGHT`), for the other models 100
+    times tighter (:data:`TIGHTER`).
     """
 
     cosmology = CONVERGENCE_COSMOLOGIES[name]
     pk, _ = _matter_power_and_steps(_model(name), [cosmology])
-    if name in FP64_REFERENCE:
+    if name in TIGHTEST:
         converged, steps = _converged_matter_power(_model(name), cosmology)
         assert steps.max() < TIGHT["max_steps"]
     else:
-        converged, steps = _matter_power_and_steps(
-            _model(name), [cosmology], **TIGHT_FP32
-        )
+        converged, steps = _matter_power_and_steps(_model(name), [cosmology], **TIGHTER)
         converged = converged[0]
-        assert steps.max() < TIGHT_FP32["max_steps"]
+        assert steps.max() < TIGHTER["max_steps"]
     rel = np.abs(pk[0] / converged - 1.0)
     order = np.argsort(rel)
     j, second = int(order[-1]), int(order[-2])

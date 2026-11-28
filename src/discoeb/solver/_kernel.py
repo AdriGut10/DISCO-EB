@@ -208,14 +208,12 @@ def _restrict(pattern: np.ndarray, indices) -> np.ndarray:
 
 
 def modax():
-    """Return the modax module, set to DISCO's precision: single unless ``DISCO_PRECISION=double``."""
+    """Return the modax module, set to single precision."""
 
     import modax as module
 
-    from ..components._component import SINGLE_PRECISION
-
     # (the attributes are unknown to the locked modax: the lock predates set_precision)
-    if SINGLE_PRECISION and module.precision != "single":  # ty: ignore[unresolved-attribute]
+    if module.precision != "single":  # ty: ignore[unresolved-attribute]
         module.set_precision("single")  # ty: ignore[unresolved-attribute]
     return module
 
@@ -498,7 +496,6 @@ def _launch(
     max_steps,
     error_weights=None,
     thermo_weight=THERMO_ERROR_WEIGHT,
-    lu_precision="fp32",
     split_derivatives=False,
     save_hook=None,
     save_states=None,
@@ -543,7 +540,6 @@ def _launch(
     kernels, model = prepared.kernels, prepared.model
     n = kernels.n  # the perturbation states, then the background's
     method = m.Rodas5P(
-        lu_precision=lu_precision,
         gains=m.PIDGains(pcoeff=0.3, icoeff=0.4),
         fuse_stages=FUSE_STAGES,
     )
@@ -579,7 +575,6 @@ def _launch(
         # five states. Unrolled eight times, the step stalls on instruction fetches, and
         # at a few cosmologies the wave modes wait for it.
         method=m.Rodas5P(
-            lu_precision=lu_precision,
             gains=m.PIDGains(pcoeff=0.3, icoeff=0.4),
             stage_loop=True,
         ),

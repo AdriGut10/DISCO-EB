@@ -322,7 +322,7 @@ solve_eb`).
   `_keep_hook`) is a device function `(y, a, p)` of the joint state returning
   the named state elements and quantities, and `_split_hook` adapts it to the
   perturbation block's `(y, a, p, u)`. modax compiles one kernel per model,
-  settings, kept names, sensitivity columns and LU precision, tens of
+  settings, kept names and sensitivity columns, tens of
   seconds plain and minutes with columns, and keeps it on disk
   (`cache=True`).
 - Derivatives: modax integrates a sensitivity column per tangent direction
@@ -333,10 +333,8 @@ solve_eb`).
   a copy of its trajectory. `split_derivatives=True` gives every direction
   such a thread: less work per thread and memory that does not grow with the
   parameters, at the price of repeating the primal.
-- Precision: `modax()` sets modax to single precision unless
-  `DISCO_PRECISION=double` was set before the import (`SINGLE_PRECISION` in
-  `_component.py`). Double is about eight times slower on a consumer GPU, a
-  reference to check single-precision results against.
+- Precision: the kernels run in single precision, and `modax()` sets
+  modax to it before the first solve. The host stays in double.
 
 ### solver/_solver.py: `solve_eb`
 
