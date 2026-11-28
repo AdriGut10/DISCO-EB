@@ -10,7 +10,7 @@ authors = [
     { name = "Natalia Porqueres" },
     { name = "Lawrence Berry" },
 ]
-# PEP 639: an SPDX expression and the files themselves. recombination.py also
+# PEP 639: an SPDX expression and the files themselves. recfast.py also
 # carries the Recfast license, which its header reproduces.
 license = "MIT"
 license-files = ["LICENSE"]

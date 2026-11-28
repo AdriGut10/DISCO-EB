@@ -95,10 +95,11 @@ def test_the_initial_state_is_the_models():
     _, y0 = packed(LCDM, cosmologies_of(LCDM, COSMOLOGY), [1e-2, 1e-1])
     assert y0.shape == (2, 55) and np.isfinite(y0).all()
     np.testing.assert_allclose(y0[:, 0], -1.0, rtol=1e-3)  # eta ~ -1
-    # the thermal state: the conformal time of the radiation era, then RECFAST's
+    # the thermal state: the conformal time of the radiation era, the optical
+    # depth, then RECFAST's
     assert np.all((0.05 < y0[:, 50]) & (y0[:, 50] < 0.2))
     np.testing.assert_allclose(
-        y0[:, 51:], [[1.0, 2.0, COSMOLOGY["T_cmb"] / A_START, 0.0]] * 2
+        y0[:, 51:], [[0.0, 1.0, 2.0, COSMOLOGY["T_cmb"] / A_START]] * 2
     )
 
 
@@ -243,15 +244,15 @@ def test_the_background_publishes_the_thermal_quantities():
     # nothing declares the split: the trace finds the states that read no
     # wave number and the fewest quantities the perturbations need of them
     background, others = model.stages()
-    assert background == ("tau", "thermo", "kappa")
+    assert background == ("tau", "kappa", "thermo")
     # the scale factor is the time itself, and the conformal time a state
     assert model.published() == ("tau", "opacity", "cs2")
     # a save hook may name any background state, so each is in what the
-    # perturbations read: tau, opacity, cs2, thermo_0 .. thermo_2, kappa
+    # perturbations read: tau, opacity, cs2, kappa, thermo_0 .. thermo_2
     assert kernels.states == (0, 3, 4, 5, 6)
     # the reionization depth is a background state a model adds
     with_depth = joint_model(LCDM.add(ReionizationDepth, name="LCDM+reio"))
-    assert with_depth.stages()[0] == ("kappa_reio", "tau", "thermo", "kappa")
+    assert with_depth.stages()[0] == ("kappa_reio", "tau", "kappa", "thermo")
     assert with_depth.published() == model.published()
     assert kernels.n == nvar
     # the thermal states stay last
@@ -305,7 +306,7 @@ class Ageing(Interaction):
 def test_a_state_that_reads_no_wave_number_joins_the_background():
     model = joint_model(LCDM_T)
     background, perturbations = model.stages()
-    assert background == ("t", "tau", "thermo", "kappa")
+    assert background == ("t", "tau", "kappa", "thermo")
     assert "t" not in perturbations and "delta_c" in perturbations
     # nobody reads it, so the perturbations are handed what LCDM's are
     assert model.published() == ("tau", "opacity", "cs2")
@@ -325,7 +326,7 @@ def test_a_background_state_the_perturbations_read_is_published():
 def test_the_field_is_background_and_its_perturbation_is_not():
     model = joint_model(QCDM)
     background, perturbations = model.stages()
-    assert background == ("phi", "phidot", "tau", "thermo", "kappa")
+    assert background == ("phi", "phidot", "tau", "kappa", "thermo")
     assert {"dphi", "ddphi"} <= set(perturbations)
     # the perturbations read the field's velocity itself, and the potential
     # stands for the field: its slope and curvature follow from it

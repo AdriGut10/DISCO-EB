@@ -4,7 +4,7 @@ Components are the building blocks that define cosmological models in DISCO-EB, 
 This module defines the public API for components.
 """
 
-from . import gravity, interactions, recombination, species
+from . import gravity, interactions, recfast, recombination, species
 from ._component import (
     Component,
     Equations,
@@ -33,6 +33,7 @@ __all__ = [
     "derivative",
     "gravity",
     "interactions",
+    "recfast",
     "recombination",
     "species",
 ]

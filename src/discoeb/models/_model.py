@@ -31,9 +31,13 @@ from ..components._component import (
     parameter_values,
 )
 from ..components.gravity import H100
+from ..components.recfast import RECFAST
 from ..components.recombination import Recombination
 
 __all__ = ["Model"]
+
+RECOMBINATION: type[Recombination] = RECFAST
+"""The recombination code every solve appends (:func:`~discoeb.joint_model`)."""
 
 
 class Model(Recombination):
@@ -49,8 +53,8 @@ class Model(Recombination):
     constructor. They are required if there is no default. A type
     checker reads them off the declarations (the ``dataclass_transform`` on
     :class:`~discoeb.components._component.Component`), and ``help``, IPython and the
-    class docstring list them. Every model has the recombination block,
-    whose ``z_re`` it inherits from
+    class docstring list them. Every model has the recombination block
+    (:data:`RECOMBINATION`), whose ``z_re`` it inherits from
     :class:`~discoeb.components.recombination.Recombination`.
 
     Class keywords set component settings, ``class Coarse(LCDM, LMAX_G=10)``,
@@ -283,8 +287,7 @@ class Model(Recombination):
 
         ``thermal_history``, put first, stands in for the recombination block
         on the host by providing ``a``, ``opacity`` and ``cs2`` (a test's
-        constant history). The solve appends
-        :class:`~discoeb.components.recombination.Recombination` instead
+        constant history). The solve appends :data:`RECOMBINATION` instead
         (:func:`~discoeb.joint_model`). Without either the model still
         gives the state layout, the initial conditions and the sparsity
         pattern. ``extra`` lists component instances to append (the
@@ -309,7 +312,7 @@ class Model(Recombination):
         (:func:`discoeb.solver._kernel.parameter_layout`).
         """
 
-        return declared_parameters((*cls.components, Recombination, *extra))
+        return declared_parameters((*cls.components, RECOMBINATION, *extra))
 
     @classmethod
     def parameter_keys(cls) -> dict[str, Any]:
@@ -365,7 +368,7 @@ class Model(Recombination):
         cls.validate_keys(values)
         keys = cls.parameter_keys()
         filled = {**{k: v for k, v in keys.items() if v is not REQUIRED}, **values}
-        for component in (*cls.components, Recombination):
+        for component in (*cls.components, RECOMBINATION):
             hook = getattr(component, "check", None)
             if hook is None:
                 continue

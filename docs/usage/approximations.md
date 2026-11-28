@@ -66,7 +66,9 @@ LCDM.swap(RadiationStreaming, NoRadiationStreaming, name="LCDM-noRSA")
 
 ## Recombination
 
-The recombination block is RECFAST, which CLASS also offers.
+The recombination block is RECFAST, which CLASS also offers. Another code would subclass
+`discoeb.components.recombination.Recombination` and provide the free-electron fraction
+`xe_rec`, the matter temperature `Tmat` and its rate `dTm_dz`.
 
 For the matter power spectrum a looser recombination history suffices.
 `solve_eb(..., thermo_weight=0.1)` lowers the block's weight in the error

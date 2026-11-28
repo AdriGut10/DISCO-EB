@@ -22,12 +22,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..components._component import Equations, _compile, parameter_values
-from ..components.recombination import (
-    REIO_ERROR_WEIGHT,
-    THERMO_ERROR_WEIGHT,
-    Recombination,
-)
-from ..models._model import Model, _model_of
+from ..components.recombination import REIO_ERROR_WEIGHT, THERMO_ERROR_WEIGHT
+from ..models._model import RECOMBINATION, Model, _model_of
 
 A_START = 2.0e-7
 """The scale factor where every trajectory starts, deep in radiation
@@ -129,12 +125,12 @@ Seven exhaust it."""
 
 
 def joint_model(model: type[Model], extra=()) -> Equations:
-    """Return the components of ``model`` with :class:`~discoeb.components.recombination.Recombination` appended.
+    """Return the components of ``model`` with the recombination code (:data:`~discoeb.models._model.RECOMBINATION`) appended.
 
     The recombination states come after the perturbations', so the
     perturbation state keeps the indices of :meth:`Model.state_names
-    <discoeb.models.Model.state_names>`. The five thermal states
-    (the conformal time, ``x_H``, ``x_He``, ``T_m`` and the optical depths)
+    <discoeb.models.Model.state_names>`. The thermal states (the conformal
+    time, the optical depth and RECFAST's ``x_H``, ``x_He`` and ``T_m``)
     are the last columns of every history, at ``model.index["tau"]`` and so
     on. ``extra`` lists component classes to append after them (the
     line-of-sight sources). The joint model integrates in the scale factor:
@@ -152,7 +148,7 @@ def joint_model(model: type[Model], extra=()) -> Equations:
 def _joint_model(cosmology_model: type[Model], extra) -> Equations:
     def build(last=()):
         return cosmology_model.build(
-            extra=[Recombination(), *(cls() for cls in extra)],
+            extra=[RECOMBINATION(), *(cls() for cls in extra)],
             time="a",
             clock="a_prime",
             last=last,

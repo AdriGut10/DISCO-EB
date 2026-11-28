@@ -231,12 +231,16 @@ solve_eb`).
   float32's range (comments marked `single precision:`). Keep them as
   written.
 
-### components/recombination.py: the background block
+### components/recombination.py and recfast.py: the background block
 
-- `Recombination` holds the conformal time `tau` (rate one, from the
-  radiation era's closed form), RECFAST's `thermo = (x_H, x_He, T_m)` and the
-  optical depth `kappa`. It provides `opacity`, `cs2`, `xe` and the rates,
-  and its `z_re` parameter centres CAMB's tanh reionization (0: none).
+- `Recombination` is the interface a recombination code fills. It holds
+  the conformal time `tau` (rate one, from the radiation era's closed form)
+  and the optical depth `kappa`, provides `opacity`, `cs2`, `xe` and the
+  quantities a code's rates read (`zred`, `Hz`, `n_H`), and its `z_re`
+  parameter centres CAMB's tanh reionization (0: none). A subclass provides
+  `xe_rec`, `Tmat` and `dTm_dz` from states of its own.
+- `RECFAST` (`recfast.py`) is the one code, with `thermo = (x_H, x_He,
+  T_m)`. `models._model.RECOMBINATION` names the code every solve appends.
   `ReionizationDepth` adds the state `kappa_reio`, whose value today is
   `tau_reio`. A launch weights it by `REIO_ERROR_WEIGHT` = 1e4, so that the
   steps resolve the derivative in `z_re`. The state and its weight make a
@@ -253,8 +257,8 @@ solve_eb`).
   one place, and a helper inlined at two call sites or a local assigned in
   several branches gives a memref phi LLVM rejects. The docstrings say
   where.
-- The RECFAST constants live here. The file carries RECFAST's UBC license,
-  not MIT.
+- The RECFAST constants live in `recfast.py`, which carries RECFAST's UBC
+  license, not MIT. `recombination.py` is MIT.
 
 ### models/: models and cosmologies
 
@@ -282,7 +286,7 @@ solve_eb`).
 
 ### solver/_kernel.py: the joint kernel and the launch
 
-- `joint_model(model, extra)` appends `Recombination` and the component
+- `joint_model(model, extra)` appends `RECOMBINATION` and the component
   classes `extra` (DISCO-CMB's `LineOfSightSources`) and builds with time
   `a` and clock `a_prime = a aH`: the components write rates in conformal
   time, the driver divides them by `a'`, and every cosmology runs from
@@ -434,7 +438,7 @@ their redshifts, and keep `tau` where they need a distance.
 ## Contributing
 
 - Fork from `main`
-- MIT license, and `recombination.py` also carries the RECFAST (UBC) license
+- MIT license, and `recfast.py` also carries the RECFAST (UBC) license
 - Update the documentation when changing APIs or settings
 - Discuss major changes via issue or email first (see CONTRIBUTING.md)
 

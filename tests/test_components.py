@@ -1466,7 +1466,7 @@ def test_thomson_scattering_writes_the_photon_and_baryon_derivatives():
 
 
 # ============================================================================
-# recombination: Recombination and reionization (``recombination``), read from the joint kernel, against CLASS
+# recombination: RECFAST and reionization (``recfast``, ``recombination``), read from the joint kernel, against CLASS
 # ============================================================================
 
 # --- The recombination history of the perturbation kernel against CLASS, and the time of its solve.

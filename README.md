@@ -134,7 +134,7 @@ If you use DISCO-EB in your research, please cite the
 
 DISCO-EB uses the
 [MIT License](https://github.com/cosmo-sims/DISCO-EB/blob/main/LICENSE). The
-recombination module adapts code from
+RECFAST module (`recfast.py`) adapts code from
 [RECFAST](https://www.astro.ubc.ca/people/scott/recfast.html), whose UBC
 license is included in our version.
 
