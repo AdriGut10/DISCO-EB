@@ -53,7 +53,6 @@ from discoeb.solver._kernel import (
     A_START,
     joint_kernel,
     joint_model,
-    thermal_indices,
 )
 
 # ============================================================================
@@ -235,71 +234,61 @@ def test_the_parameter_reaches_the_dictionary_the_row_and_the_inputs():
 # --- The joint system as a modax hierarchy: the recombination block publishing what the hierarchy reads.
 
 
-def test_the_recombination_block_publishes_the_thermal_quantities():
-    colour_sparsity = pytest.importorskip("modax._sparsity").colour_sparsity
+def test_the_background_publishes_the_thermal_quantities():
+    sparsity = pytest.importorskip("modax._sparsity")
 
     nvar = len(LCDM.state_names())
-    model, hierarchy = joint_kernel(LCDM)
+    model, kernels = joint_kernel(LCDM)
     assert model.nvar == nvar + 5
-    perturbations, recombination = hierarchy.blocks[-1], hierarchy.blocks[0]
-    assert hierarchy.layout == (
-        perturbations,
-        recombination,
-    )  # the thermal states stay last
     # nothing declares the split: the trace finds the states that read no
-    # wave number and the fewest quantities the hierarchy needs of them
+    # wave number and the fewest quantities the perturbations need of them
     background, others = model.stages()
     assert background == ("tau", "thermo", "kappa")
     # the scale factor is the time itself, and the conformal time a state
     assert model.published() == ("tau", "opacity", "cs2")
-    assert recombination.n == 5 and recombination.n_outputs == 3
+    # a save hook may name any background state, so each is in what the
+    # perturbations read: tau, opacity, cs2, thermo_0 .. thermo_2, kappa
+    assert kernels.states == (0, 3, 4, 5, 6)
     # the reionization depth is a background state a model adds
     with_depth = joint_model(LCDM.add(ReionizationDepth, name="LCDM+reio"))
     assert with_depth.stages()[0] == ("kappa_reio", "tau", "thermo", "kappa")
     assert with_depth.published() == model.published()
-    assert perturbations.n == nvar and perturbations.reads == (recombination,)
-    assert model.state_indices(background) == list(thermal_indices(model))
-    # the hierarchy alone, as the model's sparsity traces it: 173 entries
+    assert kernels.n == nvar
+    # the thermal states stay last
+    assert model.state_indices(background) == list(range(nvar, nvar + 5))
+    # the perturbations, as the model's sparsity traces them: 173 entries
     # (165 and the slip's reading of h' under the radiation streaming approximation), 11 colours
-    main = (
-        perturbations.sparsity
-    )  # normalised by the block: the sorted columns of each row
+    main = sparsity.normalize_sparsity(kernels.sparsity, kernels.n)
     assert sum(len(cols) for cols in main) == 173
-    assert colour_sparsity(main).n_colours == 11
+    assert sparsity.colour_sparsity(main).n_colours == 11
 
 
 @pytest.mark.gpu
-def test_the_recombination_block_steps_on_its_own():
-    """The recombination block takes the same, fewer steps for every wave mode of a cosmology.
+def test_the_background_steps_once_per_cosmology():
+    """The background takes a few hundred steps of its own, whatever the wave modes do.
 
     On the history kernel ``test_solve_eb_keeps_what_the_history_holds`` builds.
     """
     import numpy as np
-    from helpers import _perturbed_cosmologies
-
-    from discoeb.solver._kernel import _solve_batch
+    from helpers import _perturbed_cosmologies, _solve_batch
 
     k_values = np.array([1.0e-3, 1.0e-2, 1.0e-1, 1.0])
-    (_, stats), _, _ = _solve_batch(
-        LCDM,
-        tuple(cosmologies_of(LCDM, _perturbed_cosmologies(1))),
-        k_values,
-        return_stats=True,
+    batch = tuple(cosmologies_of(LCDM, _perturbed_cosmologies(1)))
+    (history, stats), prepared, _ = _solve_batch(
+        LCDM, batch, k_values, return_stats=True
     )
     accepted, rejected, loop = (
         np.asarray(stats[k]) for k in ("accepted_steps", "rejected_steps", "loop_steps")
     )
-    driver = loop - accepted - rejected
-    # the thermal history does not know the wave number, but the error the
-    # hierarchy inherits from it does, so the block's steps vary with k
-    assert 50 < driver.min() and driver.max() < 500, driver
-    # ... while the hierarchy's own steps, with the radiation streaming
-    # approximation cutting its late oscillations, range far more widely: the
-    # block is not stepping with it
-    assert np.ptp(driver) * 4 < np.ptp(accepted), (driver, accepted)
-    assert accepted[-1] > accepted[0], (
-        accepted
-    )  # and the hierarchy steps more at high k
+    # the counters are the perturbations' own: no step of theirs is the background's
+    np.testing.assert_array_equal(loop, accepted + rejected)
+    assert accepted[-1] > accepted[0], accepted  # and they step more at high k
+    # one background for the cosmology, the same beside every wave mode
+    background = np.asarray(history)[:, :, prepared.kernels.n :]
+    assert np.all(np.isfinite(background))
+    np.testing.assert_array_equal(
+        background, np.broadcast_to(background[:1], background.shape)
+    )
 
 
 # --- A background state added from outside: the equations split the blocks themselves.
@@ -463,9 +452,15 @@ def test_solve_eb_derivatives(two_columns):
         ) / (2.0 * step)
         check(jac_theta[..., p], finite, step, key)
 
-    # Forward mode only: modax integrates along the tangents it is given.
-    with pytest.raises(NotImplementedError, match="forward mode"):
-        jax.grad(lambda t: jnp.sum(of_parameters(t)))(theta)
+    # Reverse mode through the solve integrates a column per initial state, and at low
+    # k those columns are large and cancel, so it differentiates in the parameters
+    # instead: the forward Jacobian above, which JAX transposes.
+    import modax
+
+    of_theta = modax.by_forward_mode(of_parameters)
+    grad = np.asarray(jax.grad(lambda t: jnp.sum(of_theta(t)))(theta))
+    expected = jac_theta.reshape(-1, jac_theta.shape[-1]).sum(axis=0)
+    np.testing.assert_allclose(grad, expected, rtol=1e-4)
 
     # Every key is differentiable, Y_He too (one direction: the kernel above).
     def of_helium(Y_He):
@@ -771,9 +766,11 @@ def test_solve_eb_keeps_what_the_history_holds():
     baryon contrasts there give the batch's ``P(k)``.
     """
 
+    from helpers import _solve_batch
+
     from discoeb.components.recombination import THERMO_ERROR_WEIGHT
     from discoeb.models import LCDM
-    from discoeb.solver._kernel import A_START, _solve_batch, parameter_layout
+    from discoeb.solver._kernel import A_START, parameter_layout
     from discoeb.solver._solver import solve_eb
 
     cosmologies = _perturbed_cosmologies(2)
@@ -813,7 +810,11 @@ def test_solve_eb_keeps_what_the_history_holds():
         R, alpha, aH = model.evaluate("R", "alpha", "aH", math=np, **base)
         for name, expected in (("R", R), ("alpha", alpha), ("aH", aH)):
             j = names.index(name)
-            np.testing.assert_allclose(kept[ci, j], expected, rtol=2e-6, atol=1e-12)
+            # The kernel evaluates the quantity in single precision. Where its terms cancel
+            # (R at high k after horizon entry) the difference from the host's double is the
+            # rounding of terms as large as the quantity ever is.
+            floor = 3.0e-7 * np.abs(expected).max()
+            np.testing.assert_allclose(kept[ci, j], expected, rtol=5e-6, atol=floor)
 
     # the same thermal error weight as solve_eb's launch, so the two solves agree bit for bit
     pk_batch = _matter_power(

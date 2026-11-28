@@ -87,8 +87,9 @@ def _matter_power_and_steps(model, cosmologies, **options):
     """
 
     import jax
+    from helpers import _solve_batch
 
-    from discoeb.solver._kernel import _keep_hook, _solve_batch
+    from discoeb.solver._kernel import _keep_hook
 
     batch = cosmologies_of(model, cosmologies)
     pk = np.asarray(jax.block_until_ready(_matter_power(SWEEP_K, batch, **options)))
@@ -283,7 +284,7 @@ def _converged_matter_power(model, cosmology):
     ``compute_matter_power_spectrum`` does. Also returns the loop steps.
     """
 
-    from discoeb.solver._kernel import _solve_batch
+    from helpers import _solve_batch
 
     c = cosmologies_of(model, cosmology)
     (hist, stats), prepared, k_sorted = _solve_batch(

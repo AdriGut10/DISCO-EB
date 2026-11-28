@@ -24,7 +24,6 @@ from ._kernel import (
     _columns,
     _keep_hook,
     _launch,
-    _named_error_weights,
     _prepare_solve,
     density_parameters,
     parameter_layout,
@@ -49,7 +48,9 @@ def solve_eb(
 ) -> Annotated[jax.Array, ("cosmology", "name", "k", "a")]:
     """Solve the Einstein-Boltzmann system of ``cosmologies`` and keep ``keep`` at the scale factors ``a``.
 
-    One modax Rodas5P launch integrates every (wave mode, cosmology) pair.
+    One modax solve integrates the background of every cosmology and,
+    against it, the perturbations of every (wave mode, cosmology) pair
+    (:func:`~discoeb.solver._kernel._launch`).
     At each save the kernel evaluates the quantities named in ``keep`` from
     the dense-output state and stores them, so the device holds ``n_k *
     n_cosmologies * len(a) * len(keep)`` values and never the history.
@@ -103,7 +104,7 @@ def solve_eb(
         function of the trajectories' wave numbers that returns one per
         trajectory, and unnamed states keep weight one.
     thermo_weight
-        Weight of the recombination block in the error norm.
+        Weight of the background states in the error norm of their solve.
     split_derivatives
         How a derivative uses the device's threads. By default a trajectory
         and its sensitivity columns share one thread, which costs the least
@@ -133,9 +134,15 @@ def solve_eb(
     The returned values are differentiable in every parameter of the
     cosmologies under ``jax.jvp`` and ``jax.jacfwd``, with or without
     ``jit``. modax integrates one sensitivity column per tangent direction
-    in the same launch and stores each kept quantity's derivative beside
-    it. Reverse mode (``jax.grad``, ``jax.vjp``, ``jax.jacrev``) raises.
-    For the gradient of a scalar use ``jax.jacfwd``. Over a batch, take
+    in both blocks, the background's derivatives reach the perturbations
+    through the nodes it publishes, and each kept quantity's derivative is
+    stored beside it. Reverse mode (``jax.grad``, ``jax.vjp``,
+    ``jax.jacrev``) integrates a column per moving input of the solve, the
+    initial states included, and transposes the Jacobian. Those columns are
+    large and cancel at low ``k``, which magnifies their integration error,
+    so for a gradient wrap a function of the parameters in
+    ``modax.by_forward_mode``: a column per parameter, which JAX transposes.
+    ``jit`` must sit outside the reverse-mode transform. Over a batch, take
     ``jax.vmap(jax.jacfwd(f))`` of a function of one cosmology, since
     ``jacfwd`` of the batch would ask every cosmology for every other's
     directions. The derivative holds the scale factor fixed, so it is the
@@ -195,11 +202,8 @@ def solve_eb(
             value = jnp.broadcast_to(jnp.asarray(moved[name], jnp.float64), (n_cosmo,))
             params = params.at[:, column].set(jnp.tile(value, n_k))
 
-    if isinstance(error_weights, dict):
-        error_weights = _named_error_weights(
-            error_weights, prepared.model, np.repeat(prepared.k_sorted, n_cosmo)
-        )
-    _, out = _launch(
+    # the perturbations' outputs: their final state, then the kept quantities
+    _, (_, out) = _launch(
         prepared,
         params,
         prepared.y0,
@@ -207,7 +211,6 @@ def solve_eb(
         error_weights=error_weights,
         save_hook=_keep_hook(prepared.cosmology_model, tuple(extra), names),
         save_history=False,
-        sens_error_control=False,
         split_derivatives=split_derivatives,
         rtol=rtol,
         atol=atol,

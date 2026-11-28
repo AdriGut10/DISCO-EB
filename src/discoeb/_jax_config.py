@@ -5,9 +5,9 @@ import warnings
 
 import jax
 
-# The solver works in double precision; in single precision the thermal history
-# returns NaNs and the integration stalls at max_steps. Set before any module
-# of the package builds an array.
+# The host works in double precision: the parameter rows, the initial states
+# and the quantities computed from parameters, which the kernel then rounds to
+# its own precision. Set before any module of the package builds an array.
 jax.config.update("jax_enable_x64", True)
 
 # The perturbation solver is a numba-CUDA kernel launched beside JAX. The

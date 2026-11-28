@@ -102,21 +102,24 @@ cuda = _Ambient("cuda")
 """``numba_cuda_mlir.cuda`` inside a compiled provider: ``cuda.local.array(N, float64)``."""
 
 float64 = _Ambient("float64")
-"""``numba_cuda_mlir.types.float64`` inside a compiled provider."""
+"""The working real type inside a compiled provider: ``numba_cuda_mlir.types.float32``,
+or ``float64`` under ``DISCO_PRECISION=double``."""
 
-float32 = _Ambient("float32")
-"""``numba_cuda_mlir.types.float32`` inside a compiled provider: ``float32(x)`` rounds
-``x`` to single precision, so a transcendental of it runs at single rate."""
+
+SINGLE_PRECISION = os.environ.get("DISCO_PRECISION", "single") != "double"
+"""Whether the kernels work in single precision, the default. ``DISCO_PRECISION=double``
+(set before the import) builds them in double, eight times slower on a consumer GPU: a
+reference to check single-precision results and derivatives against."""
 
 
 def _device_names():
     from numba_cuda_mlir import cuda as cuda_module
     from numba_cuda_mlir import types as cuda_types
 
+    real = cuda_types.float32 if SINGLE_PRECISION else cuda_types.float64
     return {
         "cuda": cuda_module,
-        "float64": cuda_types.float64,
-        "float32": cuda_types.float32,
+        "float64": real,  # the working precision: single unless DISCO_PRECISION=double
     }
 
 
@@ -125,7 +128,6 @@ _HOST_NAMES = {
         local=types.SimpleNamespace(array=lambda shape, dtype: np.zeros(shape))
     ),
     "float64": np.float64,
-    "float32": np.float32,
 }
 """What the device names mean when a provider runs as plain Python on the host."""
 
@@ -143,7 +145,6 @@ def _host_names(math_module) -> dict:
         names.update(
             max=math_module.maximum,
             min=math_module.minimum,
-            float32=math_module.float32,
             float64=math_module.float64,
         )
     return names
@@ -1098,7 +1099,6 @@ _TRACING_NAMES = {
         local=types.SimpleNamespace(array=lambda shape, dtype: _traced_array(shape))
     ),
     "float64": lambda x: x,  # a cast carries its operand's dependencies
-    "float32": lambda x: x,
     "math": _TracingMath(),
     "max": _traced_call,
     "min": _traced_call,
@@ -1480,28 +1480,26 @@ class Equations:
 
     # --- stages ------------------------------------------------------------------------
 
-    def stages(self, mode: Sequence[str] = ("k",)) -> tuple[tuple[str, ...], ...]:
+    def stages(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """``(background states, perturbation states)``, read off the equations.
 
         A state belongs to the background if its derivative depends neither
-        on a ``mode`` input (the wave number) nor on a state that does, so
-        the background is the largest set of states that evolves on its own.
-        Nothing declares the split. The same trace as :meth:`sparsity` finds
-        it, with the mode inputs followed like states: the scale factor, the
-        recombination history and a scalar field's homogeneous value come out
-        as the background of whatever model lists them.
+        on the wave number ``k`` nor on a state that does, so the background
+        is the largest set of states that evolves on its own. Nothing
+        declares the split. The same trace as :meth:`sparsity` finds it, with
+        ``k`` followed like a state: the conformal time, the recombination
+        history and a scalar field's homogeneous value come out as the
+        background of whatever model lists them.
         """
 
-        key = tuple(mode)
-        cache = self.__dict__.setdefault("_stages_cache", {})
-        if key not in cache:
+        if not hasattr(self, "_stages"):
             owner = {
                 s.offset + i: s.name
                 for s in self.states.values()
                 for i in range(s.size)
             }
             reads: dict[str, set] = {name: set() for name in self.states}
-            for s, _, on in self._rate_dependencies(_TracedValues(self, marked=key)):
+            for s, _, on in self._rate_dependencies(_TracedValues(self, marked=("k",))):
                 reads[s.name] |= {MARKED if c == MARKED else owner[c] for c in on}
             perturbed = {name for name, on in reads.items() if MARKED in on}
             while True:
@@ -1513,13 +1511,13 @@ class Equations:
                 if not more:
                     break
                 perturbed |= more
-            cache[key] = (
+            self._stages = (
                 tuple(n for n in self.states if n not in perturbed),
                 tuple(n for n in self.states if n in perturbed),
             )
-        return cache[key]
+        return self._stages
 
-    def published(self, mode: Sequence[str] = ("k",)) -> tuple[str, ...]:
+    def published(self) -> tuple[str, ...]:
         """The background quantities the perturbation equations take as given, as few as will do.
 
         The background block of a solve steps ahead of the perturbations and
@@ -1533,18 +1531,18 @@ class Equations:
         published itself.
         """
 
-        key = tuple(mode)
-        cache = self.__dict__.setdefault("_published_cache", {})
-        if key not in cache:
-            cache[key] = self._published(key)
-        return cache[key]
+        if not hasattr(self, "_published"):
+            self._published = self._cut()
+        return self._published
 
-    def _published(self, mode) -> tuple[str, ...]:
-        background, perturbations = self.stages(mode)
+    def _cut(self) -> tuple[str, ...]:
+        """The quantities :meth:`published` returns, found once."""
+
+        background, perturbations = self.stages()
         if not background or not perturbations:
             return ()
         producers, contributions, derivatives = self._host_providers()
-        values = _TracedValues(self, marked=mode)
+        values = _TracedValues(self, marked=("k",))
         elements = set(self.state_indices(background))
 
         def reads(q):
@@ -1730,8 +1728,6 @@ class Equations:
         """The compiler and the device names a build uses, or the stand-ins."""
 
         if jit is None:
-            import sys
-
             names = _device_names()
             jit = names["cuda"].jit(device=True)
             # numba's SSA pass recurses once per basic block, and the driver
@@ -1740,7 +1736,7 @@ class Equations:
         elif cuda is None or float64 is None:
             raise TypeError("a custom jit needs cuda and float64 stand-ins too")
         else:
-            names = {"cuda": cuda, "float64": float64, "float32": float64}
+            names = {"cuda": cuda, "float64": float64}
         return jit, names
 
     def _subset(self, states) -> list:
@@ -1835,7 +1831,6 @@ class Equations:
         self,
         params: Mapping[str, int],
         *,
-        time: str | None = None,
         name: str = "rhs",
         states: Sequence[str] | None = None,
         quantities: Sequence[str] = (),
@@ -1845,7 +1840,7 @@ class Equations:
     ) -> Callable:
         """Generate ``rhs(y, tau, p) -> tuple`` and return it as a plain Python function.
 
-        The time is the model's (``time``, by default ``tau``), and with a
+        The time is the model's ``time``, ``tau`` by default, and with a
         ``clock`` the rates returned are the components' divided by it.
 
         ``params`` maps parameter names to their column in the row ``p``. By
@@ -1858,13 +1853,14 @@ class Equations:
         holds only those states, packed in model order, and the function
         returns their rates. ``quantities`` are names the function takes as
         given, in a tuple ``q`` after ``p`` (``rhs(y, tau, p, q)``), in place
-        of their providers. A block of a modax hierarchy reads these from the
-        blocks upstream of it. A block whose rates need a state outside it
-        fails to compile, which checks that the coupling is one-way.
+        of their providers. The perturbations of a solve read these from the
+        table its background solve keeps. A function whose rates need a
+        state outside ``states`` fails to compile, which checks that the
+        coupling is one-way.
         """
 
         jit, names = self._device(jit, cuda, float64)
-        time = self.time if time is None else time
+        time = self.time
         if time in self.states or time in params or time in self.index:
             raise ValueError(f"the time {time!r} clashes with a state or parameter")
         for pname in params:
@@ -1905,14 +1901,14 @@ class Equations:
             if d in order:
                 continue  # a provider read the rate: it is a quantity above
             if not s.shape:
-                lines.append(
-                    f"    {d} = " + " + ".join(call(p) for p in derivatives[s.name])
-                )
+                total = " + ".join(call(p) for p in derivatives[s.name])
+                lines.append(f"    {d} = {total}")
                 continue
             lines.extend(_zeros(d, s.shape))
             for p in derivatives[s.name]:
+                lines.extend(_zeros(f"c_{p.symbol}", s.shape))
+            for p in derivatives[s.name]:
                 buffer = f"c_{p.symbol}"
-                lines.extend(_zeros(buffer, s.shape))
                 lines.append(f"    {call(p, buffer)}")
                 lines.extend(
                     _each(
@@ -1953,43 +1949,52 @@ class Equations:
         cuda=None,
         float64=None,
     ) -> Callable:
-        """Generate a device function returning the quantities ``outputs``.
+        """Generate a device function returning the tuple of quantities ``outputs``.
 
         ``inputs`` are the base quantities it takes as positional arguments, in
         that order. The name ``"y"`` among them stands for the flat state,
         read into the states as :meth:`build` does (only the block ``states``
-        when given, packed in model order). With ``params`` the function takes
-        the parameter row ``p`` last. The components provide everything else
-        the outputs need, so a kernel that needs the expansion rate or the
-        line-of-sight sources computes them from the same equations as the
-        right-hand side. Returns a scalar for one output, a tuple otherwise.
+        when given, packed in model order), and an output may name one of its
+        elements (``tau``, ``thermo_0``), which comes straight from ``y``. With
+        ``params`` the function takes the parameter row ``p`` last. The
+        components provide everything else the outputs need, so a kernel that
+        needs the expansion rate or the line-of-sight sources computes them
+        from the same equations as the right-hand side.
         """
 
         jit, names = self._device(jit, cuda, float64)
         params = dict(params or {})
         inputs = tuple(inputs)
-        with_state = "y" in inputs
-        given = {*inputs, *params}
-        if with_state:
-            given |= {s.name for s in self._subset(states)}
+        vectors = [o for o in outputs if o in self.states and o not in self.index]
+        if vectors:
+            raise ValueError(
+                f"{vectors} are vector states: name their elements "
+                f"({', '.join(self.states[vectors[0]].elements[:3])}, ...)"
+            )
+        block = self._subset(states) if "y" in inputs else []
+        packed = {e: i for i, e in enumerate(e for s in block for e in s.elements)}
+        given = {*inputs, *params, *(s.name for s in block)}
         producers, contributions, _ = self._collect(params, given, shadow=True)
         order = self._order(
-            [(name, o) for o in outputs], producers, contributions, given
+            [(name, o) for o in outputs if o not in packed],
+            producers,
+            contributions,
+            given,
         )
 
         namespace, call = self._codegen(jit, names)
 
         signature = list(inputs) + (["p"] if params else [])
         lines = [f"def {name}({', '.join(signature)}):"]
-        if with_state:
-            lines.extend(self._state_reads(states))
-        lines.extend(
-            self._quantity_lines(order, producers, contributions, params, call)
-        )
-        lines.append(
-            "    return "
-            + (outputs[0] if len(outputs) == 1 else "(" + ", ".join(outputs) + ")")
-        )
+        # the states and the row, unless the outputs are elements of y alone
+        if order or any(o in params for o in outputs):
+            if block:
+                lines.extend(self._state_reads(states))
+            lines.extend(
+                self._quantity_lines(order, producers, contributions, params, call)
+            )
+        values = [f"y[{packed[o]}]" if o in packed else o for o in outputs]
+        lines.append(f"    return ({', '.join(values)},)")
         source = "\n".join(lines) + "\n"
         fn = _compile(name, source, namespace)
         return jit(fn)

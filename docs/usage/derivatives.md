@@ -27,8 +27,12 @@ def pk(Omega_m):
 dP_dOmega_m = jax.jacfwd(pk)(jnp.asarray(0.3142))
 ```
 
-`jax.grad`, `jax.vjp`, `jax.jacrev` and `jax.linearize` raise
-`NotImplementedError`. For the gradient of a scalar use `jax.jacfwd`. `has_aux=True` can be used to return the value alongside the gradient in the same GPU launch:
+Reverse mode (`jax.grad`, `jax.vjp`, `jax.jacrev`) integrates a column per moving
+input of the solve, the initial states included, and transposes the result. Those
+columns cancel at low $k$, which magnifies their integration error, so for the
+gradient of a scalar wrap the function of the parameters in `modax.by_forward_mode`
+(a column per parameter, which JAX transposes) or use `jax.jacfwd`. `jit` must sit
+outside a reverse-mode transform. With `jax.jacfwd`, `has_aux=True` can be used to return the value alongside the gradient in the same GPU launch:
 
 ```python
 def loss_and_value(theta):

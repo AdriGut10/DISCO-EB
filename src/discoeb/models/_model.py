@@ -281,12 +281,14 @@ class Model(Recombination):
     ) -> Equations:
         """Return the component :class:`~discoeb.components._component.Equations` of this cosmological model.
 
-        ``thermal_history`` provides ``a``, ``opacity``, ``cs2``, ``rhonu`` and
-        ``pnu`` as functions of ``tau``. In the solve it is the recombination
-        block of :func:`discoeb.solver._kernel.joint_kernel`, in a test anything.
-        Without it the model still gives the state layout, the initial
-        conditions and the sparsity pattern. ``extra`` lists component
-        instances to append (the line-of-sight sources of DISCO-CMB).
+        ``thermal_history``, put first, stands in for the recombination block
+        on the host by providing ``a``, ``opacity`` and ``cs2`` (a test's
+        constant history). The solve appends
+        :class:`~discoeb.components.recombination.Recombination` instead
+        (:func:`~discoeb.joint_model`). Without either the model still
+        gives the state layout, the initial conditions and the sparsity
+        pattern. ``extra`` lists component instances to append (the
+        line-of-sight sources of DISCO-CMB).
         """
 
         components = cls.instances()
@@ -319,7 +321,7 @@ class Model(Recombination):
     def state_names(cls) -> tuple[str, ...]:
         """Return the perturbation state's element names in index order."""
 
-        return _state_names(cls.resolved())
+        return tuple(_host_equations(cls.resolved()).state)
 
     @classmethod
     def sparsity(cls):
@@ -334,14 +336,12 @@ class Model(Recombination):
         pattern through the equations, so the tridiagonal free-streaming
         tails and the Einstein constraints that tie the metric, the fluids
         and the lowest multipoles together come from the code that
-        writes them. The pattern is exact. For flat LCDM at the default truncations it has 165
-        entries, 11 colours and 198 slots of ``L + U`` after AMD's fill-in
-        (``tests/test_models.py``).
+        writes them. The pattern is exact. For flat LCDM at the default
+        truncations it has 173 entries and 11 colours (``tests/test_models.py``).
 
         The kernel factorises ``I/(h gamma) - J``. modax keeps a slot for every
         diagonal and resolves ``slot(i, i)`` through that table even where
         ``J`` has no entry (an undamped free-streaming multipole has none).
-        This needs modax at or after commit 9f54d12.
         """
 
         return cls.build().sparsity()
@@ -548,11 +548,6 @@ def _host_equations(model: type[Model]) -> Equations:
 @functools.lru_cache(maxsize=None)
 def _expansion_reads_state(model: type[Model]) -> bool:
     return _host_equations(model).reads_state("aH")
-
-
-@functools.lru_cache(maxsize=None)
-def _state_names(model: type[Model]) -> tuple[str, ...]:
-    return tuple(model.build().state)
 
 
 def _is_concrete(value) -> bool:

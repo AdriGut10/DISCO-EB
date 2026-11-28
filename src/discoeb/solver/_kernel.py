@@ -1,18 +1,21 @@
 """
-The joint modax GPU kernel and its launch.
+The modax GPU kernels of a model and their launches.
 
-One launch integrates every (wave mode, cosmology) pair of a batch. The
-recombination block steps ahead of the perturbations as a modax
-:class:`~modax.Hierarchy`. This module builds that hierarchy, packs a batch
-into parameter rows and initial states, launches it and compiles the save
-hooks that keep named quantities.
+The equations themselves say which states evolve without the wave number
+(:meth:`Equations.stages <discoeb.components._component.Equations.stages>`):
+the conformal time, the recombination history, the optical depth and
+whatever a model adds. Those are the *background*, solved once per
+cosmology. The perturbations of every (wave mode, cosmology) pair read what
+they need of it at every step the background takes: the two are the blocks
+of one modax solve (:class:`modax.Block`). This module builds the two
+systems, packs a batch into parameter rows and initial states, launches
+them and compiles the save hooks that keep named quantities.
 """
 
 import functools
 import math
-import os
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -24,7 +27,7 @@ from ..components.recombination import (
     THERMO_ERROR_WEIGHT,
     Recombination,
 )
-from ..models._model import Model, _batch_of, _model_of
+from ..models._model import Model, _model_of
 
 A_START = 2.0e-7
 """The scale factor where every trajectory starts, deep in radiation
@@ -36,18 +39,15 @@ PERTURB_ATOL = 1.0e-4
 PERTURB_FIRST_STEP = A_START  # in a: 0.1 Mpc of conformal time
 PERTURB_MAX_STEPS = 20000
 
-SOLVER_COLUMNS = ("k",)
-"""The column of the row that the solver sets: the wave number."""
-
 
 @dataclass(frozen=True)
 class ParameterLayout:
     """The columns of a model's parameter row, generated from its parameters.
 
-    The row is ``(SOLVER_COLUMNS, what the kernel reads of a cosmology)``:
-    the parameters, and the quantities computed from parameters only, that
-    a method running in the kernel names in its signature
-    (:meth:`Equations.frontier
+    The row is ``(k, what the kernel reads of a cosmology)``: the wave
+    number, which the solver sets, then the parameters and the quantities
+    computed from parameters only that a method running in the kernel
+    names in its signature (:meth:`Equations.frontier
     <discoeb.components._component.Equations.frontier>`). The host
     evaluates those quantities before the launch (``omega_g`` from
     ``T_cmb``). A parameter that only they or an observable read
@@ -78,25 +78,26 @@ def parameter_layout(model: type[Model], extra=()) -> ParameterLayout:
 @functools.lru_cache(maxsize=None)
 def _parameter_layout(model: type[Model], extra) -> ParameterLayout:
     parameters = model.parameters(extra)
-    clash = sorted(set(SOLVER_COLUMNS) & set(parameters))
-    if clash:
-        raise ValueError(f"{clash} name solver columns, not parameters")
+    if "k" in parameters:
+        raise ValueError("'k' names the wave number's column, not a parameter")
     joint = joint_model(model, extra)
     provided = sorted({p.attr for p in joint._all_providers()} & set(parameters))
     if provided:
         raise ValueError(f"{provided} are parameters and methods of the model both")
     held = joint.frontier(parameters)
-    columns = {name: i for i, name in enumerate((*SOLVER_COLUMNS, *held))}
+    columns = {name: i for i, name in enumerate(("k", *held))}
     return ParameterLayout(columns, tuple((n, columns[n]) for n in held))
 
 
-TRAJECTORIES_PER_BLOCK = 32
-"""Wave modes packed into one CUDA block by modax's thread-local Rodas5P kernel."""
+BACKGROUND_NODES = 1024
+"""The most nodes a cosmology's background publishes for its wave modes: its start and its steps.
 
-CUDA_MAX_REGISTERS = int(os.environ.get("DISCO_CUDA_MAX_REGISTERS", "168"))
-"""Per-thread register cap for that kernel: fewer registers, more resident warps."""
+Left to its error control the background takes about 210 steps, more when
+differentiated. Each node holds the published quantities and their exact
+slopes, and a wave mode reads the cubic Hermite between two. A cosmology
+that runs out stops, and its wave modes with it."""
 
-MAX_SENSITIVITY_STATE = int(os.environ.get("DISCO_MAX_SENSITIVITY_STATE", "330"))
+MAX_SENSITIVITY_STATE = 330
 """The most components one thread integrates in a sensitivity launch: the
 state and its sensitivity columns. The driver reserves every resident
 thread's local memory, so this bounds the columns per thread, and modax
@@ -136,7 +137,7 @@ def _joint_model(cosmology_model: type[Model], extra) -> Equations:
         )
 
     # modax lays the two blocks out one after the other, the perturbations
-    # first. The recombination block's states are the last declared, but a
+    # first. The recombination states are the last declared, but a
     # model's own background states (a scalar field's) are not: put every
     # background state last. Until 2026-11-17 they kept their place, so the
     # kernel evolved the field in the slots the hook read as its
@@ -172,17 +173,6 @@ def density_parameters(param, model: type[Model], xp=jnp, extra=()) -> dict:
     return {**values, **dict(zip(names, computed))}
 
 
-def thermal_indices(model) -> tuple[int, ...]:
-    """Return the flat indices of the background states in the joint ``model``.
-
-    They are the states :meth:`Equations.stages <discoeb.components._component.Equations.stages>`
-    finds to evolve without the wave number: the five of the recombination
-    block and any a component of the model adds.
-    """
-
-    return tuple(model.state_indices(model.stages()[0]))
-
-
 def _restrict(pattern: np.ndarray, indices) -> np.ndarray:
     """Return the ``(nnz, 2)`` pattern's rows and columns ``indices``, renumbered."""
 
@@ -195,32 +185,68 @@ def _restrict(pattern: np.ndarray, indices) -> np.ndarray:
     return np.array(sorted(kept), dtype=np.int64).reshape(-1, 2)
 
 
-def joint_kernel(model: type[Model], extra=()):
-    """Return ``(joint model, hierarchy)`` of ``model``, cached per resolved model and ``extra``.
+def modax():
+    """Return the modax module, set to DISCO's precision: single unless ``DISCO_PRECISION=double``."""
 
-    The hierarchy is a modax :class:`~modax.Hierarchy` of two blocks, which
-    the equations themselves split (:meth:`Equations.stages
-    <discoeb.components._component.Equations.stages>`). The background block holds every
-    state whose rate reads no wave number: the conformal time, the recombination
-    history, the optical depth, and whatever a model adds, such as a scalar
-    field. It publishes the fewest quantities that separate it from the
-    perturbations (:meth:`Equations.published
-    <discoeb.components._component.Equations.published>`: the scale factor, the opacity and
-    the baryon sound speed for the built-in models), and the perturbation
-    block's right-hand side takes them as given. modax steps the background
-    block ahead of the perturbations and hands the quantities down as a
-    quintic Hermite interpolant. So the perturbation Jacobian has no
-    background columns, and the thermal providers run once per background
-    step. The state keeps the joint model's order.
+    import modax as module
+
+    from ..components._component import SINGLE_PRECISION
+
+    # (the attributes are unknown to the locked modax: the lock predates set_precision)
+    if SINGLE_PRECISION and module.precision != "single":  # ty: ignore[unresolved-attribute]
+        module.set_precision("single")  # ty: ignore[unresolved-attribute]
+    return module
+
+
+class SplitKernels(NamedTuple):
+    """The two systems modax integrates for a model, as the equations split them.
+
+    The joint state holds the ``n`` perturbation states, then the
+    background's (:func:`joint_model`).
+    """
+
+    background: Callable
+    """``rhs(y, a, p)`` of the background states."""
+    background_sparsity: np.ndarray
+    outputs: Callable
+    """``(y, a, p)`` of the background to ``u``, what the perturbations read
+    of it at every step it takes: the published quantities, then the
+    background states not among them (a save hook may name any). It is the
+    background block's save hook."""
+    states: tuple[int, ...]
+    """For every background state, in the joint model's order, its place in ``u``."""
+    perturbations: Callable
+    """``rhs(y, a, p, u)`` of the perturbation states."""
+    n: int
+    """The number of perturbation states."""
+    sparsity: np.ndarray
+
+
+def joint_kernel(model: type[Model], extra=()):
+    """Return ``(joint model, kernels)`` of ``model``, cached per resolved model and ``extra``.
+
+    The kernels are the two systems the equations themselves split into
+    (:meth:`Equations.stages
+    <discoeb.components._component.Equations.stages>`). The background
+    holds every state whose rate reads no wave number: the conformal time,
+    the recombination history, the optical depth, and whatever a model
+    adds, such as a scalar field. The perturbations take as given the
+    fewest quantities that separate them from it (:meth:`Equations.published
+    <discoeb.components._component.Equations.published>`: the conformal
+    time, the opacity and the baryon sound speed for the built-in models).
+    One modax solve integrates the background per cosmology, which
+    publishes those quantities at its own steps, and the perturbations per
+    wave mode, which read them as inputs. So the
+    perturbation Jacobian has no background columns, and the thermal
+    providers run once per cosmology and step. The state keeps the joint
+    model's order.
     """
 
     return _joint_kernel(_model_of(model).resolved(), tuple(extra))
 
 
 @functools.lru_cache(maxsize=None)
-def _joint_kernel(cosmology_model: type[Model], extra):
-    from modax import Block, Hierarchy
-
+def _joint_kernel(cosmology_model, extra):
     model = joint_model(cosmology_model, extra)
     columns = _parameter_layout(cosmology_model, extra).columns
     pattern = model.sparsity()
@@ -228,37 +254,38 @@ def _joint_kernel(cosmology_model: type[Model], extra):
     published = model.published()
     thermal = model.state_indices(background)
     hierarchy_idx = model.state_indices(others)
-    recombination = Block(
-        model.build(columns, states=background, name="recombination_rhs"),
-        len(thermal),
-        outputs=model.build_function(
-            published,
-            inputs=("y", "a"),
-            params=columns,
-            states=background,
-            name="thermal_quantities",
-        ),
-        n_outputs=len(published),
-        sparsity=_restrict(pattern, thermal),
-        name="recombination",
+    # what the perturbations read: the published quantities, then the
+    # background states not among them, by element name
+    element = {index: name for name, index in model.index.items()}
+    states = [element[i] for i in thermal]
+    inputs = (*published, *(name for name in states if name not in published))
+    outputs = model.build_function(
+        inputs,
+        inputs=("y", "a"),
+        params=columns,
+        states=background,
+        name="background_inputs",
     )
-    hierarchy = Block(
-        model.build(
-            columns,
-            states=others,
-            quantities=published,
-            name="hierarchy_rhs",
-        ),
-        len(hierarchy_idx),
-        reads=(recombination,),
+    # its right-hand side reads the published quantities, the first of the inputs
+    perturbations = model.build(
+        columns,
+        states=others,
+        quantities=published,
+        name="hierarchy_rhs",
+    )
+    return model, SplitKernels(
+        background=model.build(columns, states=background, name="recombination_rhs"),
+        background_sparsity=_restrict(pattern, thermal),
+        outputs=outputs,
+        states=tuple(inputs.index(name) for name in states),
+        perturbations=perturbations,
+        n=len(hierarchy_idx),
         sparsity=_restrict(pattern, hierarchy_idx),
-        name="hierarchy",
     )
-    return model, Hierarchy(hierarchy, layout=(hierarchy, recombination))
 
 
 class _PreparedSolve(NamedTuple):
-    """A batch ready to launch: the joint model, its hierarchy, the rows and the initial state.
+    """A batch ready to launch: the joint model, its kernels, the rows and the initial state.
 
     The arrays are JAX arrays, traced under ``jit``. Rows go as ``row = k_idx
     * n_cosmo + cosmology_idx``, so consecutive rows share a wave mode, over
@@ -269,7 +296,7 @@ class _PreparedSolve(NamedTuple):
     cosmology_model: type[Model]
     model: Equations
     layout: ParameterLayout
-    ode_fn: object  # the modax Hierarchy
+    kernels: SplitKernels
     params: jax.Array  # (n_k * n_cosmologies, layout.n)
     y0: jax.Array  # (n_k * n_cosmologies, nvar)
     order: np.ndarray  # the caller's wave modes, sorted
@@ -298,7 +325,7 @@ def _prepare_solve(
     resolved = _model_of(model).resolved()
     for cosmology in cosmologies:
         resolved.validate(cosmology)
-    joint, hierarchy = joint_kernel(resolved, extra)
+    joint, kernels = joint_kernel(resolved, extra)
     k = np.asarray(k_values, dtype=np.float64).reshape(-1)
     order = np.argsort(k, kind="stable")
     k_sorted = k[order]
@@ -310,7 +337,7 @@ def _prepare_solve(
         resolved,
         joint,
         parameter_layout(resolved, extra),
-        hierarchy,
+        kernels,
         params,
         y0,
         order,
@@ -386,54 +413,50 @@ def _rows(layout: ParameterLayout, values, n_cosmo: int):
     )
 
 
-def error_weights_for(
-    prepared,
-    n_traj: int,
-    base=None,
-    thermo_weight: float = THERMO_ERROR_WEIGHT,
-    reio_weight: float | None = None,
+def _error_weights(
+    joint: Equations, n: int, k_launch, weights=None, thermo_weight=THERMO_ERROR_WEIGHT
 ):
-    """Return the solver's error weights ``(n_traj, nvar)``.
+    """Return the solver's error weights of the joint state: ``(nvar,)`` for every trajectory, or ``(n_traj, nvar)``.
 
-    ``base`` (or ones) weights the hierarchy and ``thermo_weight`` the
-    recombination block, and ``reio_weight`` (if given) ``kappa_reio``. The optical
-    depth gets the block's weight too, so its
-    error counts against ``rtol |kappa|``. The block's steps then resolve its
-    increments where ``kappa`` is of order one, through recombination and after,
-    which is where ``exp(-kappa)`` reads them. Unweighted, it leaves the lensed TT
-    0.5 percent off CLASS at ``l = 1500``.
-    """
+    ``weights`` is ``None``, an array ``(nvar,)`` or ``(n_traj, nvar)`` in
+    launch order, or ``{state name: weight}``. A named weight is a number or
+    a function of the trajectories' wave numbers ``k_launch`` (launch order)
+    that returns one per trajectory, and unnamed states keep weight one. The
+    names are the state elements of the joint model, so a caller never needs
+    the state's index order or the launch's trajectory order. An array may
+    leave the background states out.
 
-    model = prepared.model
-    weights = np.ones((n_traj, model.nvar), dtype=np.float64)
-    if base is not None:
-        base = np.asarray(base, dtype=np.float64)
-        weights[:, : base.shape[-1]] = base
-    weights[:, list(thermal_indices(model))] = thermo_weight
-    if reio_weight is not None and "kappa_reio" in model.index:
-        weights[:, model.index["kappa_reio"]] = reio_weight
-    return weights
-
-
-def _named_error_weights(weights, joint: Equations, k_launch):
-    """Turn ``{state name: weight}`` into solver error weights ``(n_traj, nvar)`` of the joint state, in launch order.
-
-    Each weight is a number or a function of the trajectories' wave numbers
-    (``k_launch``, launch order) that returns one per trajectory. Unnamed states
-    keep weight one. The names are the state elements of the joint model
-    (:meth:`~discoeb.models.Model.state_names`, and the background's), so
-    a caller never needs the state's index order or the launch's trajectory
-    order.
+    ``thermo_weight`` then weights the background states, the joint state's
+    last after its ``n`` perturbation states, and :data:`REIO_ERROR_WEIGHT`
+    ``kappa_reio`` if the model has it. The optical depth gets the block's
+    weight too, so its error counts against ``rtol |kappa|``. The block's
+    steps then resolve its increments where ``kappa`` is of order one,
+    through recombination and after, which is where ``exp(-kappa)`` reads
+    them. Unweighted, it leaves the lensed TT 0.5 percent off CLASS at ``l =
+    1500``.
     """
 
     index = joint.index
-    unknown = [n for n in weights if n not in index]
-    if unknown:
-        raise KeyError(f"{unknown} are not states of the model: {joint.state[:6]} ...")
-    k_launch = np.asarray(k_launch, dtype=np.float64)
-    out = np.ones((len(k_launch), len(index)))
-    for name, weight in weights.items():
-        out[:, index[name]] = weight(k_launch) if callable(weight) else weight
+    named = isinstance(weights, dict)
+    if named:
+        unknown = [name for name in weights if name not in index]
+        if unknown:
+            raise KeyError(
+                f"{unknown} are not states of the model: {joint.state[:6]} ..."
+            )
+    # one row for every trajectory unless the caller weights them apart
+    uniform = weights is None or (not named and np.ndim(weights) == 1)
+    out = np.ones((joint.nvar,) if uniform else (len(k_launch), joint.nvar))
+    if named:
+        k_launch = np.asarray(k_launch, dtype=np.float64)
+        for name, weight in weights.items():
+            out[:, index[name]] = weight(k_launch) if callable(weight) else weight
+    elif weights is not None:
+        base = np.asarray(weights, dtype=np.float64)
+        out[..., : base.shape[-1]] = base
+    out[..., n:] = thermo_weight
+    if "kappa_reio" in index:
+        out[..., index["kappa_reio"]] = REIO_ERROR_WEIGHT
     return out
 
 
@@ -449,97 +472,140 @@ def _launch(
     max_steps,
     error_weights=None,
     thermo_weight=THERMO_ERROR_WEIGHT,
-    reio_weight=REIO_ERROR_WEIGHT,
     lu_precision="fp32",
-    max_registers=CUDA_MAX_REGISTERS,
     split_derivatives=False,
-    **extra,
+    save_hook=None,
+    save_history=True,
+    return_stats=False,
 ):
-    """Run one modax Rodas5P launch of the prepared hierarchy over the packed trajectories.
+    """Solve the prepared batch: the background of every cosmology and the perturbations of every trajectory.
 
-    The method object carries the numerics: the hierarchy's LU precision and the
-    PI controller's gains. The recombination block, which the hierarchy reads,
-    always factorises in double. Every trajectory runs over the same span
-    of the scale factor, ``t_span``. A model with
-    :class:`~discoeb.components.recombination.ReionizationDepth` weights its
-    ``kappa_reio`` by ``reio_weight``.
+    One modax solve of two Rodas5P blocks. The first integrates the
+    background states of each cosmology once (the rows go as ``k_idx *
+    n_cosmo + cosmology_idx``, so the first ``n_cosmo`` hold every
+    cosmology) and publishes the perturbations' inputs at each of its steps
+    (:data:`BACKGROUND_NODES`). The second integrates the perturbations of
+    every (wave mode, cosmology) pair as a ``(n_k, n_cosmo)`` ensemble, each
+    reading its cosmology's background between those steps. modax runs the
+    two in one launch. Every trajectory runs over the same span of the
+    scale factor, ``t_span``. ``error_weights`` and ``thermo_weight`` weight
+    the error norm (:func:`_error_weights`).
+
+    Returns ``(background, perturbations)``, the two blocks' outputs. The
+    background's are modax's, one per cosmology. The perturbations' are a
+    tuple in launch order: their history ``(n_traj, n_save, n)``, or the
+    final state alone without ``save_history``, then the quantities of
+    ``save_hook`` (a device function ``(y, a, p)`` of the joint state,
+    :func:`build_keep_hook`) and the step counters with ``return_stats``.
 
     Differentiated, modax integrates the sensitivity columns in the same
-    launch, with these settings. A thread holds at most
+    launches, with these settings, and the background's published nodes
+    carry its derivatives to the perturbations. A cosmological parameter
+    both read is one input, so reverse mode works too. A thread holds at most
     :data:`MAX_SENSITIVITY_STATE` components, so more directions run in
     groups, each in a thread of its own beside a copy of its trajectory.
     ``split_derivatives`` gives every direction such a thread.
     """
 
-    from modax import PIDGains, Rodas5P
-    from modax import solve as modax_solve
-
-    method = Rodas5P(lu_precision=lu_precision, gains=PIDGains(pcoeff=0.3, icoeff=0.4))
+    m = modax()
+    kernels, model = prepared.kernels, prepared.model
+    method = m.Rodas5P(
+        lu_precision=lu_precision, gains=m.PIDGains(pcoeff=0.3, icoeff=0.4)
+    )
+    n = kernels.n  # the perturbation states, then the background's
     n_traj = np.shape(y0)[0]
-    columns = max(1, MAX_SENSITIVITY_STATE // prepared.model.nvar - 1)
-    return modax_solve(
-        prepared.ode_fn,
-        y0,
-        t_span,
-        params,
+    n_k = len(prepared.k_sorted)
+    n_cosmo = n_traj // n_k
+    weights = _error_weights(
+        model, n, np.repeat(prepared.k_sorted, n_cosmo), error_weights, thermo_weight
+    )
+    y0, params, t_span = jnp.asarray(y0), jnp.asarray(params), jnp.asarray(t_span)
+    columns = max(1, MAX_SENSITIVITY_STATE // n - 1)
+    # One modax solve of two blocks: the background of every cosmology, which publishes the
+    # perturbations' inputs at each of its steps, and the perturbations of every (wave mode,
+    # cosmology) pair, a (n_k, n_cosmo) ensemble whose rows read their cosmology's. The
+    # highest wave modes, which take the most steps, launch first: the last blocks to start
+    # are then the short ones, and the launch ends without a tail of long lanes. The row is
+    # (k, the cosmology's columns). The wave number varies across the wave modes alone,
+    # so the background, one per cosmology, holds none.
+    rows = params.reshape(n_k, n_cosmo, -1)
+    shared = (rows[::-1, :1, :1], rows[0, :, 1:])
+
+    def shaped(x):
+        return x.reshape((n_k, n_cosmo) + x.shape[1:])[::-1]
+
+    background = m.Block(
+        kernels.background,
+        # what it keeps is what the perturbations read
+        save_hook=kernels.outputs,
+        # the conformal time and the optical depth feed nothing back, so the Jacobian
+        # takes three sweeps and not five
+        sparsity=kernels.background_sparsity,
         method=method,
+        max_nodes=BACKGROUND_NODES,
+    )
+    if save_hook is not None:
+        save_hook = _split_hook(save_hook, n, kernels.states)
+    perturbations = m.Block(
+        kernels.perturbations,
+        reads=background,
+        sparsity=kernels.sparsity,
+        method=method,
+        save_hook=save_hook,
+        save_history=save_history,
+    )
+    out_bg, out = m.solve(
+        [background, perturbations],
+        (y0[:n_cosmo, n:], shaped(y0[:, :n])),
+        t_span,
+        shared,
+        error_weights=(
+            (weights[n:], weights[:n])
+            if weights.ndim == 1
+            else (weights[:n_cosmo, n:], shaped(weights[:, :n]))
+        ),
         rtol=rtol,
         atol=atol,
         first_step=first_step,
         max_steps=max_steps,
-        trajectories_per_block=TRAJECTORIES_PER_BLOCK,
-        max_registers=max_registers,
-        error_weights=error_weights_for(
-            prepared, n_traj, error_weights, thermo_weight, reio_weight
-        ),
+        return_stats=return_stats,
+        sens_error_control=False,
         max_directions_per_thread=1 if split_derivatives else columns,
         cache=True,
-        **extra,
     )
+    out = out if isinstance(out, tuple) else (out,)
+    return out_bg, jax.tree.map(lambda x: x[::-1].reshape((n_traj,) + x.shape[2:]), out)
 
 
-def _solve_batch(
-    model: type[Model],
-    cosmologies,
-    k_values,
-    a_save=None,
-    *,
-    rtol: float = PERTURB_RTOL,
-    atol: float = PERTURB_ATOL,
-    first_step: float = PERTURB_FIRST_STEP,
-    max_steps: int = PERTURB_MAX_STEPS,
-    **options,
-):
-    """Solve a batch of cosmologies at ``k_values`` in one launch.
+@functools.lru_cache(maxsize=None)
+def _split_hook(hook, n: int, states: tuple[int, ...]):
+    """Return ``hook(y, a, p)`` of the joint state as a hook ``(y, a, p, u)`` of the perturbations and their inputs.
 
-    Prepares the batch (:func:`_prepare_solve`) and launches it
-    (:func:`_launch`, which takes ``options``). ``a_save`` defaults to the
-    two endpoints, :data:`A_START` and 1. Returns ``(solution, prepared, k_sorted)``. ``solution`` is
-    whatever modax returns, with rows in ``k_idx * n_cosmo + cosmology_idx``
-    order over the ascending ``k_sorted``.
+    ``hook`` is a device function such as :func:`build_keep_hook` returns.
+    The joint state is the ``n`` perturbation states followed by the
+    background's, and ``u`` holds each background state at its place in
+    ``states`` (:class:`SplitKernels`).
     """
 
-    prepared = _prepare_solve(model, _batch_of(cosmologies)[1], k_values)
-    if a_save is None:
-        t_span = jnp.asarray([A_START, 1.0])
-    else:
-        t_span = jnp.asarray(a_save, dtype=jnp.float64)
-    solution = _launch(
-        prepared,
-        prepared.params,
-        prepared.y0,
-        t_span,
-        rtol=rtol,
-        atol=atol,
-        first_step=first_step,
-        max_steps=max_steps,
-        **options,
+    from ..components._component import _device_names
+
+    lines = [
+        "def perturbation_hook(y, a, p, u):",
+        f"    joint = cuda.local.array({n + len(states)}, float64)",
+        f"    for i in range({n}):",
+        "        joint[i] = y[i]",
+        *(f"    joint[{n + i}] = u[{place}]" for i, place in enumerate(states)),
+        "    return quantities(joint, a, p)",
+    ]
+    return _compile(
+        "perturbation_hook",
+        "\n".join(lines) + "\n",
+        {**_device_names(), "quantities": hook},
     )
-    return solution, prepared, prepared.k_sorted
 
 
 def build_keep_hook(model, names, layout: ParameterLayout):
-    """Return a modax save hook ``(y, a, p) -> tuple`` of the quantities ``names``.
+    """Return a modax save hook ``(y, a, p) -> tuple`` of the quantities ``names``, a device function.
 
     A name is a state element or a quantity the joint model provides. State
     elements (``delta_c``, ``F_2``, ``psi_0_1``: the
@@ -548,8 +614,7 @@ def build_keep_hook(model, names, layout: ParameterLayout):
     quantities (``R``, ``alpha``, ``phi`` with the line-of-sight sources
     appended, ``opacity`` or ``cs2`` from the thermal states) come from
     :meth:`~discoeb.components._component.Equations.build_function`, with the state, the time and
-    the parameter row of ``layout`` as inputs. ``hook._generated_source``
-    holds its generated source.
+    the parameter row of ``layout`` as inputs.
 
     modax keeps what it returns at every save, and differentiates it like the
     history: a forward-sensitivity launch stores each quantity's derivative
@@ -560,30 +625,7 @@ def build_keep_hook(model, names, layout: ParameterLayout):
     names = tuple(names)
     if not names:
         raise ValueError("keep at least one quantity")
-    vectors = [n for n in names if n in model.states and n not in model.index]
-    if vectors:
-        raise ValueError(
-            f"{vectors} are vector states: name their elements ({', '.join(model.states[vectors[0]].elements[:3])}, ...)"
-        )
-    provided = [n for n in names if n not in model.index]
-    namespace: dict = {}
-    lines = ["def quantities(y, a, p):"]
-    if provided:
-        # build_function returns a lone output bare, so pair it with the time.
-        outputs = provided if len(provided) > 1 else [*provided, "a"]
-        namespace["kept"] = model.build_function(
-            outputs, inputs=("y", "a"), params=layout.columns, name="kept"
-        )
-        targets = ", ".join(f"q_{i}" for i in range(len(outputs)))
-        lines.append(f"    {targets} = kept(y, a, p)")
-    values = [
-        f"y[{model.index[name]}]"
-        if name in model.index
-        else f"q_{provided.index(name)}"
-        for name in names
-    ]
-    lines.append(f"    return ({', '.join(values)},)")
-    return _compile("quantities", "\n".join(lines) + "\n", namespace)
+    return model.build_function(names, inputs=("y", "a"), params=layout.columns)
 
 
 @functools.lru_cache(maxsize=None)

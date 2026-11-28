@@ -1215,7 +1215,7 @@ def test_the_streaming_approximation_is_a_component_a_model_may_drop():
 
     # each streaming species adds its own density to the sum
     streaming = LCDM.build(ConstantThermalHistory()).build_function(
-        ("delta_rho_streaming", "tau"),
+        ("delta_rho_streaming",),
         inputs=("y", "tau"),
         params=PARAM_COLUMNS,
         **HOST,

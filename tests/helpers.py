@@ -612,6 +612,48 @@ def _matter_power(k_values, batch, a=1.0, keep=PK_KEEP, **options):
     return batched(k_values, **today, **params)
 
 
+def _solve_batch(model, cosmologies, k_values, a_save=None, **options):
+    """Solve a batch of cosmologies at ``k_values``: ``(solution, prepared, k_sorted)``.
+
+    ``solution`` is the perturbations' outputs of
+    :func:`~discoeb.solver._kernel._launch`, which takes ``options``, with
+    the joint history ``(n_traj, n_save, nvar)`` first: every trajectory's
+    perturbations and its cosmology's background beside them. Rows go
+    ``k_idx * n_cosmo + cosmology_idx`` over the ascending ``k_sorted``.
+    ``a_save`` defaults to the two endpoints, ``A_START`` and 1.
+    """
+
+    import jax.numpy as jnp
+
+    from discoeb.models._model import _batch_of
+    from discoeb.solver import _kernel
+
+    prepared = _kernel._prepare_solve(model, _batch_of(cosmologies)[1], k_values)
+    a_save = [_kernel.A_START, 1.0] if a_save is None else a_save
+    options = {
+        "rtol": _kernel.PERTURB_RTOL,
+        "atol": _kernel.PERTURB_ATOL,
+        "first_step": _kernel.PERTURB_FIRST_STEP,
+        "max_steps": _kernel.PERTURB_MAX_STEPS,
+        **options,
+    }
+    background, out = _kernel._launch(
+        prepared,
+        prepared.params,
+        prepared.y0,
+        jnp.asarray(a_save, dtype=jnp.float64),
+        **options,
+    )
+    # the background states are the joint state's last
+    history = background[0] if isinstance(background, tuple) else background
+    if not options.get("save_history", True):
+        history = history[:, -1:]
+    n_k = len(prepared.k_sorted)
+    joint = jnp.concatenate((out[0], jnp.tile(history, (n_k, 1, 1))), axis=-1)
+    solution = (joint, *out[1:])
+    return solution[0] if len(solution) == 1 else solution, prepared, prepared.k_sorted
+
+
 # The parameters of the densities, which the derivative tests below have
 # always covered. The others have a test each (test_more_parameters_*).
 DENSITY_PARAMETERS = ("Omega_m", "Omega_b", "H_0", "T_cmb", "N_eff")
