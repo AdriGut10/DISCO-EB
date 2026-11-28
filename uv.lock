@@ -1151,7 +1151,7 @@ requires-dist = [
     { name = "jax", specifier = ">=0.6.2" },
     { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda12'", specifier = ">=0.6.2" },
     { name = "jax", extras = ["cuda13"], marker = "python_full_version >= '3.11' and extra == 'cuda13'", specifier = ">=0.9.1" },
-    { name = "modax-solvers", specifier = ">=0.5.0" },
+    { name = "modax-solvers", specifier = ">=0.7.0" },
     { name = "numba-enzyme-cuda", specifier = ">=0.3.0" },
     { name = "numpy", specifier = ">=2.2.6" },
     { name = "typing-extensions", marker = "python_full_version < '3.11'", specifier = ">=4.1" },
@@ -2579,7 +2579,7 @@ wheels = [
 
 [[package]]
 name = "modax-solvers"
-version = "0.5.0"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cvxopt" },
@@ -2599,9 +2599,9 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/ab/3911c1328b2032ab62c4b988242dcb882f74158738e5a02914bfc0cc1c51/modax_solvers-0.5.0.tar.gz", hash = "sha256:fa96e509da585ece2d8f72edf542dea60b79061c0643edd508db520373bd1b9c", size = 139379, upload-time = "2026-11-18T23:26:17.071Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/55/72256e3cb1455ba84a2fe48b57d7b24bc0aae7be5c24eefd8176cfb091f2/modax_solvers-0.7.0.tar.gz", hash = "sha256:16d6d83eee9c1c043d30f43ee6dd4609d400290a25ebac394811dc5d4db712a2", size = 140526, upload-time = "2026-11-28T19:58:22.939Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/40/71/a6ef18c06dd92a1b754490f34f528382f64fcc5c5107f126a32e1184a335/modax_solvers-0.5.0-py3-none-any.whl", hash = "sha256:7aa9e0ec6120fa0caa23452cb1b7504c7965c9416808fc2144b0be71163097b4", size = 105964, upload-time = "2026-11-18T23:26:15.839Z" },
+    { url = "https://files.pythonhosted.org/packages/16/b9/53632c350830417c95a0c26c7868ae6cbafb18c943886f5cb5be1e15c91a/modax_solvers-0.7.0-py3-none-any.whl", hash = "sha256:4da7eeaefa398f28ae1815f2931bd87597c11786dce44a98709b101a1bea3efa", size = 105775, upload-time = "2026-11-28T19:58:21.495Z" },
 ]
 
 [[package]]

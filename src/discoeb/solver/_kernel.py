@@ -208,9 +208,8 @@ def modax():
 
     import modax as module
 
-    # (the attributes are unknown to the locked modax: the lock predates set_precision)
-    if module.precision != "single":  # ty: ignore[unresolved-attribute]
-        module.set_precision("single")  # ty: ignore[unresolved-attribute]
+    if module.precision != "single":
+        module.set_precision("single")
     return module
 
 
