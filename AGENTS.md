@@ -224,6 +224,20 @@ solve_eb`).
   least 3 for every hierarchy. The free-streaming tail is one helper,
   `stream`. `ThomsonScattering` (an `Interaction`, which owns no state)
   adds the drag, the polarization source and the damping.
+- A state declares its weight in the error norm, `State(...,
+  error_weight=)`, one by default. `Equations.error_weights()` gives them,
+  `_error_weights` starts from them, and a state a launch's
+  `error_weights` does not name keeps its own. The massive-neutrino bins
+  `psi` declare zero: they stream freely to today, and resolving their
+  monopoles doubled the steps (2026-11-28, 64 `LCDM_MNU` cosmologies with
+  `m_nu` from 0.03 to 0.3 eV at 64 modes to 10/Mpc: 1.42e6 to 0.68e6
+  steps, `solve_eb` 148 to 90 ms). `delta_c` and `delta_b` today keep
+  their error against a tight solve below k = 1/Mpc (3.5e-4 either way)
+  and move by at most 2.1e-3 at k = 10/Mpc, median 6e-6. The bins'
+  monopoles are then good to about 2e-3 of their peak, so a launch that
+  reads them names `psi_i_0` with a weight. DISCO-CMB's polarization
+  weights name `psi_q_0..2`, and its massive-neutrino TT and EE moved by
+  2e-5 (73 to 66 ms).
 - Write `1.0 / a` and `1.0 / (k * k)` exactly so: LLVM merges equal
   divisions only.
 - The kernels run in single precision. Many expressions are rescaled so that

@@ -348,11 +348,19 @@ class State:
     ``shape`` is ``()`` for a scalar, ``n`` for a vector, ``(n, m)`` for a
     matrix, or a function of the component instance returning one of those.
     ``initial`` is the initial condition (see the module docstring).
+    ``error_weight`` weights the state's elements in the solver's error norm
+    unless a launch names its own: one by default, and zero takes the state
+    out of step-size control.
     """
 
-    def __init__(self, shape=(), initial: Callable | None = None):
+    def __init__(
+        self, shape=(), initial: Callable | None = None, error_weight: float = 1.0
+    ):
         self.shape = shape
         self.initial_fn = initial
+        self.error_weight = float(error_weight)
+        if self.error_weight < 0.0:
+            raise ValueError("error_weight must not be negative")
         if initial is not None and not callable(initial):
             raise TypeError(
                 "initial must be a function of the quantities the initial condition reads"
@@ -1802,6 +1810,14 @@ class Equations:
                 yield f"    {quantity} = " + " + ".join(
                     call(p) for p in contributions[quantity]
                 )
+
+    def error_weights(self) -> np.ndarray:
+        """The states' declared error weights, one per element: ``(nvar,)``."""
+
+        weights = np.ones(self.nvar, dtype=np.float64)
+        for s in self.states.values():
+            weights[s.offset : s.offset + s.size] = s.declared.error_weight
+        return weights
 
     def state_indices(self, states) -> list[int]:
         """The flat indices of the elements of ``states``, in model order."""

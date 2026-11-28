@@ -440,7 +440,9 @@ def _error_weights(
     ``weights`` is ``None``, an array ``(nvar,)`` or ``(n_traj, nvar)`` in
     launch order, or ``{state name: weight}``. A named weight is a number or
     a function of the trajectories' wave numbers ``k_launch`` (launch order)
-    that returns one per trajectory, and unnamed states keep weight one. The
+    that returns one per trajectory, and unnamed states keep their declared
+    weight (``State(error_weight=)``: one, and zero for the massive-neutrino
+    bins ``psi``). The
     names are the state elements of the joint model, so a caller never needs
     the state's index order or the launch's trajectory order. An array may
     leave the background states out.
@@ -465,7 +467,8 @@ def _error_weights(
             )
     # one row for every trajectory unless the caller weights them apart
     uniform = weights is None or (not named and np.ndim(weights) == 1)
-    out = np.ones((joint.nvar,) if uniform else (len(k_launch), joint.nvar))
+    declared = joint.error_weights()
+    out = declared if uniform else np.tile(declared, (len(k_launch), 1))
     if named:
         k_launch = np.asarray(k_launch, dtype=np.float64)
         for name, weight in weights.items():

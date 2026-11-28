@@ -108,7 +108,8 @@ def solve_eb(
         n_cosmologies, nvar)`` in launch order (wave modes ascending,
         cosmologies within). In the dictionary each weight is a number or a
         function of the trajectories' wave numbers that returns one per
-        trajectory, and unnamed states keep weight one.
+        trajectory, and unnamed states keep their declared weight (one,
+        and zero for the massive-neutrino bins ``psi``).
     thermo_weight
         Weight of the background states in the error norm of their solve.
     split_derivatives

@@ -333,6 +333,40 @@ def test_the_field_is_background_and_its_perturbation_is_not():
     assert model.published() == ("phidot", "tau", "V", "opacity", "cs2")
 
 
+# --- The error norm's weights: each state's own, unless a launch names it.
+
+
+def test_the_massive_neutrino_bins_are_out_of_step_control():
+    from discoeb.models import LCDM_MNU
+    from discoeb.solver._kernel import _error_weights
+
+    assert np.all(joint_model(LCDM).error_weights() == 1.0)
+    joint = joint_model(LCDM_MNU)
+    weights = joint.error_weights()
+    psi = [i for name, i in joint.index.items() if name.startswith("psi_")]
+    assert len(psi) == 3 * 16
+    assert not weights[psi].any()
+    assert np.all(np.delete(weights, psi) == 1.0)
+
+    # The launch's weights start from the declared ones; a named element overrides.
+    n = len(joint.state_indices(joint.stages()[1]))  # the perturbation states
+    k = np.array([0.1, 0.2])
+    plain = _error_weights(joint, n, k)
+    assert not plain[psi].any()
+    named = _error_weights(joint, n, k, {"psi_0_0": 1.0, "delta_c": lambda k: 10.0 * k})
+    assert named.shape == (2, joint.nvar)
+    assert np.all(named[:, joint.index["psi_0_0"]] == 1.0)
+    assert np.all(named[:, joint.index["psi_0_1"]] == 0.0)
+    assert np.allclose(named[:, joint.index["delta_c"]], [1.0, 2.0])
+
+
+def test_a_state_rejects_a_negative_error_weight():
+    from discoeb.components import State
+
+    with pytest.raises(ValueError, match="error_weight"):
+        State(error_weight=-1.0)
+
+
 # ============================================================================
 # sensitivities: modax's forward sensitivities: derivatives of ``solve_eb`` values against central differences
 # ============================================================================

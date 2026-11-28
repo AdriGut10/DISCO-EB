@@ -505,6 +505,12 @@ class MassiveNeutrinos(Species):
     ``LMAX_NU + 1`` states. 3 bins give LCDM_MNU ``nvar = 98``.
     5 bins compile about 4x slower and gain no ``P(k)`` accuracy against
     CLASS.
+
+    The bins are out of the solver's step-size control (``error_weight=0``).
+    They stream freely to today, and resolving their oscillation costs many
+    steps for no change in ``delta_c`` and ``delta_b``. Their own monopoles
+    are then less accurate than the other states: a launch that reads them
+    weights ``psi_i_l`` in its ``error_weights``.
     """
 
     LMAX_NU = Setting(15)
@@ -516,7 +522,11 @@ class MassiveNeutrinos(Species):
             for ell in range(4):
                 output[i, ell] = -0.25 * N[ell] * self.dlnf0[i]
 
-    psi = State(lambda self: (self.NQMAX, self.LMAX_NU + 1), initial=_psi_initial)
+    psi = State(
+        lambda self: (self.NQMAX, self.LMAX_NU + 1),
+        initial=_psi_initial,
+        error_weight=0.0,
+    )
 
     N_mnu: ArrayLike = Parameter(0.0)  # flavours
     m_nu: ArrayLike = Parameter(0.0)  # eV, each
