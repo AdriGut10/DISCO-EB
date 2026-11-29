@@ -5,6 +5,14 @@ Releases are cut by python-semantic-release from the Conventional Commits on
 
 <!-- version list -->
 
+## v2.5.0 (2026-11-29)
+
+### Features
+
+- **models**: Read derived columns as attributes
+  ([`6a1cf60`](https://github.com/cosmo-sims/DISCO-EB/commit/6a1cf601a4a12fac6d205f43796b26e213e92c61))
+
+
 ## v2.4.0 (2026-11-29)
 
 ### Features
