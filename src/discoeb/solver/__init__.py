@@ -9,8 +9,8 @@ from ._kernel import (
     joint_model,
 )
 from ._solver import (
+    derived_parameters,
     solve_eb,
-    solve_inputs,
     state_names,
 )
 
@@ -22,6 +22,6 @@ __all__ = [
     "PERTURB_RTOL",
     "joint_model",
     "solve_eb",
-    "solve_inputs",
+    "derived_parameters",
     "state_names",
 ]

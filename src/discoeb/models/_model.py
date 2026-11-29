@@ -80,6 +80,8 @@ class Model(Recombination):
     _keys: ClassVar[dict[str, Any]] = {}
     _held: dict[str, Any] = {}
     """Traced keys of other components :meth:`from_dict` was given, held for the solve."""
+    _overrides: dict[str, Any] = {}
+    """Values :meth:`replace` set for derived columns of the parameter row, such as ``omega_g``."""
 
     def __init_subclass__(cls, *, name: str | None = None, **settings):
         super().__init_subclass__()
@@ -211,10 +213,31 @@ class Model(Recombination):
         return {key: getattr(self, key) for key in type(self)._keys}
 
     def replace(self, **changes) -> Model:
-        """Return this cosmology with ``changes`` to its parameters: ``planck.replace(H_0=70.0)``."""
+        """Return this cosmology with ``changes`` to its parameters: ``planck.replace(H_0=70.0)``.
 
-        cosmology = type(self)(**{**self.to_dict(), **changes})
+        A change may also name a derived column of the parameter row, a
+        quantity the model computes from its parameters such as the photon
+        density ``omega_g`` (:func:`~discoeb.derived_parameters` gives
+        them). The cosmology then holds that value in place of the computed
+        one, the solve's parameter rows take it, and a derivative reaches it
+        like any parameter:
+        ``jacfwd(lambda w: f(planck.replace(omega_g=w)))(derived_parameters(planck)["omega_g"])``.
+        The value stays when a parameter it is computed from changes.
+        """
+
+        cls = type(self)
+        derived = {key: value for key, value in changes.items() if key not in cls._keys}
+        unknown = sorted(set(derived) - _derived_names(cls))
+        if unknown:
+            raise TypeError(
+                f"{cls.__name__} has no parameter or derived column {unknown[0]!r}; "
+                f"its derived columns are {sorted(_derived_names(cls))}"
+            )
+        params = {key: value for key, value in changes.items() if key in cls._keys}
+        cosmology = cls(**{**self.to_dict(), **params})
         object.__setattr__(cosmology, "_held", self._held)
+        if self._overrides or derived:
+            object.__setattr__(cosmology, "_overrides", {**self._overrides, **derived})
         return cosmology
 
     __replace__ = replace
@@ -223,7 +246,9 @@ class Model(Recombination):
         raise AttributeError(f"a cosmology is immutable: use replace({name}=...)")
 
     def __repr__(self) -> str:
-        values = ", ".join(f"{k}={v!r}" for k, v in self.to_dict().items())
+        values = ", ".join(
+            f"{k}={v!r}" for k, v in {**self.to_dict(), **self._overrides}.items()
+        )
         return f"{type(self).__name__}({values})"
 
     # --- reading the model -----------------------------------------------------
@@ -579,20 +604,32 @@ def _set(cosmology: Model, values: dict) -> None:
 
 
 def _flatten(cosmology: Model):
-    held = cosmology._held
+    held, derived = cosmology._held, cosmology._overrides
     values = tuple(getattr(cosmology, key) for key in type(cosmology)._keys)
-    return (*values, *held.values()), tuple(held)
+    return (*values, *held.values(), *derived.values()), (tuple(held), tuple(derived))
 
 
-def _unflatten(cls: type[Model], held: tuple, leaves) -> Model:
+def _unflatten(cls: type[Model], names: tuple, leaves) -> Model:
     # No check: under jit or a transformation the leaves are tracers or
     # placeholders.
+    held, derived = names
     cosmology = object.__new__(cls)
-    n = len(cls._keys)
+    n, m = len(cls._keys), len(held)
     _set(cosmology, dict(zip(cls._keys, leaves[:n])))
     if held:
-        object.__setattr__(cosmology, "_held", dict(zip(held, leaves[n:])))
+        object.__setattr__(cosmology, "_held", dict(zip(held, leaves[n : n + m])))
+    if derived:
+        object.__setattr__(cosmology, "_overrides", dict(zip(derived, leaves[n + m :])))
     return cosmology
+
+
+def _derived_names(model: type[Model]) -> frozenset[str]:
+    """Return the derived columns of ``model``'s parameter row: what it computes from its parameters for the kernel."""
+
+    from ..solver._kernel import parameter_layout
+
+    layout = parameter_layout(model)
+    return frozenset(name for name, _ in layout.values) - set(model._keys)
 
 
 def _documented(cls: type[Model]) -> str:

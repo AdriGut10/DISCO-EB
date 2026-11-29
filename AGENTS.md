@@ -119,8 +119,8 @@ blocks in a raw string: a literal spanning two lines fails the `-W` build.
 The package (`discoeb/__init__.py`) is the API DISCO-CMB uses, and DISCO-CMB
 imports from `discoeb` and nothing else. This package never imports DISCO-CMB
 (`tests/test_init.py`). DISCO-CMB relies on `solve_eb(cosmologies, k, a,
-extra=components, keep=names, inputs=..., error_weights=...)`,
-`solve_inputs`, `state_names`, `joint_model`, `A_START`, `H100` and
+extra=components, keep=names, error_weights=...)`,
+`derived_parameters`, `state_names`, `joint_model`, `A_START`, `H100` and
 `Component`. A CMB change that seems to need a private name should add to
 `__init__.py` instead, and changing `__init__.py` means running DISCO-CMB's
 tests too.
@@ -356,17 +356,21 @@ solve_eb`).
 
 ### solver/_solver.py: `solve_eb`
 
-- `solve_eb(cosmologies, k, a, *, keep, extra, inputs, rtol, atol,
+- `solve_eb(cosmologies, k, a, *, extra, keep, rtol, atol,
   first_step, max_steps, error_weights, thermo_weight, split_derivatives)`
   takes one cosmology or a sequence of one model's and returns
   `(n_cosmologies, len(keep), n_k, n_a)`, names in `keep` order and the rest
   in the caller's order, so the device never holds the history. `a` is
   strictly increasing from `A_START`. Keep `tau` for the conformal time (its
   value at `a = 1` is the conformal age).
-- `inputs={name: values}` overrides columns of the parameter row
-  (`solve_inputs` returns them), and a parameter among them moves the
-  columns computed from it unless they are inputs too. The initial state
-  stays the cosmologies'.
+- `keep` takes names and sequences of names, flattened in order
+  (2026-11-29). `cosmology.replace(omega_g=...)` sets a derived column of
+  the parameter row (`derived_parameters` returns them, computed or set)
+  in place of the computed one, a pytree leaf that derivatives reach; it
+  stays when a parameter it is computed from changes, and in a mixed batch
+  the others keep their computed value. It replaced `solve_eb(inputs=)`
+  and `solve_inputs` (2026-11-29). The initial state stays the
+  cosmologies'.
 - Derivatives hold the scale factor fixed. `jax.jvp` costs one column,
   `jax.jacfwd` one per parameter, and over a batch take
   `jax.vmap(jax.jacfwd(f))` of one cosmology's function. Reverse mode

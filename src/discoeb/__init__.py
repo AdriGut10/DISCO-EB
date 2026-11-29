@@ -20,9 +20,9 @@ from .solver import (
     PERTURB_FIRST_STEP,
     PERTURB_MAX_STEPS,
     PERTURB_RTOL,
+    derived_parameters,
     joint_model,
     solve_eb,
-    solve_inputs,
     state_names,
 )
 
@@ -43,6 +43,6 @@ __all__ = [
     "joint_model",
     "matter_power_spectrum",
     "solve_eb",
-    "solve_inputs",
+    "derived_parameters",
     "state_names",
 ]

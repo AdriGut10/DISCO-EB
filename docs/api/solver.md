@@ -10,7 +10,7 @@
 
 .. autofunction:: discoeb.state_names
 
-.. autofunction:: discoeb.solve_inputs
+.. autofunction:: discoeb.derived_parameters
 
 .. autofunction:: discoeb.joint_model
 ```

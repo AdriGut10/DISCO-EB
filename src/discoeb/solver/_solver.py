@@ -33,6 +33,33 @@ from ._kernel import (
 )
 
 
+def _overrides(cosmologies, columns, model, extra=()) -> dict[str, jax.Array]:
+    """Return the derived columns the cosmologies' :meth:`~discoeb.models.Model.replace` set, ``(n_cosmologies,)`` each.
+
+    A cosmology that set no value for a column another one set takes the
+    value its parameters imply.
+    """
+
+    batch = (cosmologies,) if isinstance(cosmologies, Model) else tuple(cosmologies)
+    names = sorted(set().union(*(c._overrides for c in batch)))
+    if not names:
+        return {}
+    n = len(batch)
+    computed = density_parameters(columns, model=model, extra=extra)
+    out = {}
+    for name in names:
+        default = jnp.broadcast_to(jnp.asarray(computed[name], jnp.float64), (n,))
+        out[name] = jnp.stack(
+            [
+                jnp.asarray(c._overrides[name], jnp.float64)
+                if name in c._overrides
+                else default[i]
+                for i, c in enumerate(batch)
+            ]
+        )
+    return out
+
+
 def _flat_names(keep) -> tuple[str, ...]:
     """Return the names of ``keep``, a name or a sequence of names and sequences of names, flattened in order."""
 
@@ -48,7 +75,6 @@ def solve_eb(
     *,
     extra=(),
     keep: Sequence[str | Sequence[str]] | None = None,
-    inputs=None,
     rtol: float = PERTURB_RTOL,
     atol: float = PERTURB_ATOL,
     first_step: float = PERTURB_FIRST_STEP,
@@ -101,16 +127,6 @@ def solve_eb(
         perturbations read of it (``tau``, ``opacity``, ``cs2``, the
         recombination block's states), comes from the background's own
         saves, once per cosmology, unless nothing else is kept.
-    inputs
-        ``{name: values}`` of parameter-row columns
-        (:func:`solve_inputs` names them) to set in place of those the
-        cosmologies imply, each value a number or ``(n_cosmologies,)``. The
-        solution becomes a function of them, which lets you differentiate
-        in a quantity computed from parameters such as ``omega_g``. An
-        input that is a parameter also moves the columns computed from it,
-        unless they are inputs too: ``T_cmb`` moves ``omega_g``. The
-        initial state stays
-        the cosmologies'.
     rtol, atol, first_step, max_steps
         Settings of the Rodas5P step controller.
     error_weights
@@ -194,18 +210,8 @@ def solve_eb(
     prepared = _prepare_solve(model, dicts, k_values, extra, columns)
     layout = prepared.layout
     n_k = len(prepared.k_sorted)
-    given = {}
-    if inputs is not None:
-        unknown = sorted(set(inputs) - {name for name, _ in layout.values})
-        if unknown:
-            raise ValueError(
-                f"inputs {unknown} are not columns of the parameter row: "
-                f"{[name for name, _ in layout.values]}"
-            )
-        given = {
-            name: jnp.broadcast_to(jnp.asarray(value, jnp.float64), (n_cosmo,))
-            for name, value in inputs.items()
-        }
+    # The derived columns the cosmologies' replace set, in place of the computed ones.
+    given = _overrides(cosmologies, columns, model, extra)
 
     # A kept quantity of the background alone (the conformal time, the opacity,
     # the optical depth) is the same in every wave mode, and the background
@@ -228,7 +234,7 @@ def solve_eb(
     )
 
     def kept(*leaves):
-        """The kept values, ``(n_cosmologies, names, n_k, n_a)``, of the parameter columns and the inputs."""
+        """The kept values, ``(n_cosmologies, names, n_k, n_a)``, of the parameter columns and the set derived columns."""
         n_cols, n_given = len(keys), len(given_keys)
         cols = dict(zip(keys, leaves[:n_cols]))
         given_now = dict(zip(given_keys, leaves[n_cols : n_cols + n_given]))
@@ -244,13 +250,8 @@ def solve_eb(
             cols,
         )
         if given_now:
-            # An input that is a parameter moves what the host computes from it
-            # (the opacity's prefactor with omega_b), unless that is given too.
-            moved = density_parameters(
-                {**cols, **{n: v for n, v in given_now.items() if n in cols}},
-                model=model,
-                extra=extra,
-            )
+            # the set derived columns in place of the computed ones
+            moved = density_parameters(cols, model=model, extra=extra)
             moved.update(given_now)
             for name, column in layout.values:
                 value = jnp.broadcast_to(
@@ -307,20 +308,22 @@ def solve_eb(
     return values
 
 
-def solve_inputs(cosmologies) -> dict[str, jax.Array]:
+def derived_parameters(cosmologies) -> dict[str, jax.Array]:
     """Return the parameter-row columns the cosmologies imply, ``(n_cosmologies,)`` each, by name.
 
     ``cosmologies`` is a cosmology or a sequence of cosmologies of one
     model. The kernel reads these columns: the parameters its methods
     name (``omega_c``, ``omega_b``, ``Y_He``, ``T_cmb``, ...) and the
     quantities the host computes from parameters for them (``omega_g``,
-    ``omega_ur``, ``amnu``, ...).
-    :func:`solve_eb` takes any of them as ``inputs``. JAX arrays, traceable
-    under ``jit``.
+    ``omega_ur``, ``amnu``, ...), or the values
+    :meth:`~discoeb.models.Model.replace` set for those. Each is a name
+    ``replace`` takes. JAX arrays, traceable under ``jit``.
     """
 
     model, dicts = _batch_of(cosmologies)
-    values = density_parameters(_columns(dicts, model), model=model)
+    columns = _columns(dicts, model)
+    values = density_parameters(columns, model=model)
+    values |= _overrides(cosmologies, columns, model)
     return {
         name: jnp.asarray(values[name], dtype=jnp.float64)
         for name, _ in parameter_layout(model).values

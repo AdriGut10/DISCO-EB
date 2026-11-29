@@ -404,7 +404,7 @@ def test_solve_eb_derivatives(two_columns):
     import jax.numpy as jnp
 
     from discoeb.models import LCDM
-    from discoeb.solver._solver import solve_eb, solve_inputs
+    from discoeb.solver._solver import derived_parameters, solve_eb
 
     DIFFERENTIABLE_PARAMETERS = DENSITY_PARAMETERS
     cosmology = _perturbed_cosmologies(1)[0]
@@ -415,7 +415,7 @@ def test_solve_eb_derivatives(two_columns):
 
     def inputs_of(theta):
         param = {**fixed, **dict(zip(DIFFERENTIABLE_PARAMETERS, theta))}
-        return solve_inputs(LCDM.from_dict(physical(LCDM, param)))
+        return derived_parameters(LCDM.from_dict(physical(LCDM, param)))
 
     densities = inputs_of(theta)
     a = np.array([1.0])
@@ -428,7 +428,9 @@ def test_solve_eb_derivatives(two_columns):
     floats = cosmologies_of(LCDM, cosmology)
 
     def kept(densities, **settings):
-        return solve_eb(floats, SOLVE_EB_K, a, keep=names, inputs=densities, **settings)
+        # every column of the row: the parameters, and the derived columns set in their place
+        cosmology = floats.replace(**{n: v[0] for n, v in densities.items()})
+        return solve_eb(cosmology, SOLVE_EB_K, a, keep=names, **settings)
 
     base = np.asarray(kept(densities))
     # The same launch, from densities formed in JAX rather than as floats.
@@ -605,14 +607,14 @@ OMEGA_FLUID = 0.04
 def test_a_dictionary_names_no_model():
     """No model stands in for a bare dictionary: the caller names one."""
 
-    from discoeb import solve_inputs
+    from discoeb import derived_parameters
     from discoeb.solver._kernel import parameter_layout
 
     with pytest.raises(TypeError, match="LCDM"):
-        solve_inputs(COSMOLOGY)
-    inputs = solve_inputs(cosmologies_of(LCDM, COSMOLOGY))
-    assert ("k", *inputs) == tuple(parameter_layout(LCDM).columns)
-    assert all(value.shape == (1,) for value in inputs.values())
+        derived_parameters(COSMOLOGY)
+    columns = derived_parameters(cosmologies_of(LCDM, COSMOLOGY))
+    assert ("k", *columns) == tuple(parameter_layout(LCDM).columns)
+    assert all(value.shape == (1,) for value in columns.values())
 
 
 SOLVE_K = np.geomspace(1.0e-3, 0.3, 8)
@@ -632,7 +634,7 @@ def test_components_from_outside_leave_the_solve_unchanged():
     ``CosmicTime``. Both fluids' contrasts equal the CDM's in the same solve,
     the contrast, the curvature perturbation and the conformal time agree
     with the plain LCDM solve to the solver's tolerance, the cosmic time ends
-    at the age of the universe, and the input ``omega_x`` moves
+    at the age of the universe, and ``omega_x`` moves
     every kept quantity as ``omega_c`` does. (Three tests and seven kernels
     until 2026-11-17, one model each.)
     """
@@ -640,7 +642,7 @@ def test_components_from_outside_leave_the_solve_unchanged():
     import jax
     import jax.numpy as jnp
 
-    from discoeb import solve_eb, solve_inputs
+    from discoeb import derived_parameters, solve_eb
 
     lcdm = cosmologies_of(LCDM, COSMOLOGY)
     plain = by_name(solve_eb(lcdm, SOLVE_K, SOLVE_A, keep=DIAG_KEEP), DIAG_KEEP)
@@ -685,12 +687,14 @@ def test_components_from_outside_leave_the_solve_unchanged():
     np.testing.assert_allclose(split["t"][0, :, -1], age, rtol=1e-4)
     np.testing.assert_allclose(split["tau"][0, :, -1], conformal_age, rtol=1e-4)
 
-    x = solve_inputs(batch)
+    x = derived_parameters(batch)
 
     def along(name):
         # one direction, so the model's one-column kernel
         def kept(value):
-            return solve_eb(batch, SOLVE_K, SOLVE_A, keep=keep, inputs={name: value})
+            return solve_eb(
+                batch.replace(**{name: value[0]}), SOLVE_K, SOLVE_A, keep=keep
+            )
 
         return np.asarray(jax.jvp(kept, (x[name],), (jnp.ones_like(x[name]),))[1])
 
@@ -988,3 +992,66 @@ def test_keep_flattens_nested_names():
         "phi",
         "kappa",
     )
+
+
+def test_replace_sets_derived_columns():
+    """``replace`` takes a derived column of the parameter row, which ``derived_parameters`` reads back, survives a pytree round trip and rejects unknown names."""
+
+    import jax
+    import pytest
+
+    from discoeb import LCDM, derived_parameters
+
+    planck = cosmologies_of(LCDM, _perturbed_cosmologies(1)[0])
+
+    def omega_g(cosmology):
+        return float(derived_parameters(cosmology)["omega_g"][0])
+
+    computed = omega_g(planck)
+    changed = planck.replace(omega_g=1.01 * computed)
+    assert omega_g(changed) == 1.01 * computed
+    # a parameter change keeps the set value, and the set value is a leaf
+    assert omega_g(changed.replace(T_cmb=2.8)) == 1.01 * computed
+    leaves, tree = jax.tree.flatten(changed)
+    assert 1.01 * computed in [float(leaf) for leaf in leaves]
+    assert omega_g(jax.tree.unflatten(tree, leaves)) == 1.01 * computed
+    with pytest.raises(TypeError, match="no parameter or derived column"):
+        planck.replace(omega_photons=0.0)
+
+
+@pytest.mark.gpu
+def test_derived_columns_through_replace():
+    """A derived column set by ``replace`` solves as the computed one at its value, mixes in a batch and differentiates as a central difference."""
+
+    import jax
+
+    from discoeb import LCDM, derived_parameters, solve_eb
+
+    planck = cosmologies_of(LCDM, _perturbed_cosmologies(1)[0])
+    omega_g = derived_parameters(planck)["omega_g"][0]
+    a = np.array([1.0])
+
+    def kept(w, **settings):
+        return solve_eb(
+            planck.replace(omega_g=w), SOLVE_EB_K, a, keep=PK_KEEP, **settings
+        )
+
+    plain = np.asarray(solve_eb(planck, SOLVE_EB_K, a, keep=PK_KEEP))
+    np.testing.assert_allclose(np.asarray(kept(omega_g)), plain, rtol=1e-12)
+    # a batch that mixes a set and a computed value
+    w = 1.01 * omega_g
+    mixed = np.asarray(
+        solve_eb([planck.replace(omega_g=w), planck], SOLVE_EB_K, a, keep=PK_KEEP)
+    )
+    np.testing.assert_allclose(mixed[1], plain[0], rtol=1e-12)
+    np.testing.assert_allclose(mixed[0], np.asarray(kept(w))[0], rtol=1e-12)
+    # the derivative against a converged central difference, as the inputs test checks
+    converged = dict(rtol=1.0e-6, atol=1.0e-6, max_steps=200_000)
+    step = 1.0e-3 * float(omega_g)
+    jac = np.asarray(jax.jacfwd(kept)(omega_g))
+    finite = (
+        np.asarray(kept(omega_g + step, **converged))
+        - np.asarray(kept(omega_g - step, **converged))
+    ) / (2.0 * step)
+    scale = np.abs(plain).max(axis=(2, 3), keepdims=True)
+    assert (np.abs(jac - finite) * step / scale).max() < 5.0e-6
