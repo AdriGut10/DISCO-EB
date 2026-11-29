@@ -5,6 +5,14 @@ Releases are cut by python-semantic-release from the Conventional Commits on
 
 <!-- version list -->
 
+## v2.4.0 (2026-11-29)
+
+### Features
+
+- **models**: Set derived columns with replace
+  ([`696df65`](https://github.com/cosmo-sims/DISCO-EB/commit/696df65db24d6fcddd7a429dd8ec172aaaf77626))
+
+
 ## v2.3.0 (2026-11-29)
 
 ### Features
