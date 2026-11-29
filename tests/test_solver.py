@@ -972,3 +972,19 @@ def test_the_suite_stays_within_its_kernel_budget(request):
         f"{len(KERNELS_BUILT)} kernels built, the budget is {budget}. "
         f"Each was first needed by:\n{built}"
     )
+
+
+def test_keep_flattens_nested_names():
+    """``keep`` takes names and sequences of names, flattened in order, and a bare string is one name."""
+
+    from discoeb.solver._solver import _flat_names
+
+    assert _flat_names("R") == ("R",)
+    assert _flat_names(["R", "alpha"]) == ("R", "alpha")
+    assert _flat_names([("m0", "m1"), "tau", ["phi", ("kappa",)]]) == (
+        "m0",
+        "m1",
+        "tau",
+        "phi",
+        "kappa",
+    )

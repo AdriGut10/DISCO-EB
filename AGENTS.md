@@ -119,7 +119,7 @@ blocks in a raw string: a literal spanning two lines fails the `-W` build.
 The package (`discoeb/__init__.py`) is the API DISCO-CMB uses, and DISCO-CMB
 imports from `discoeb` and nothing else. This package never imports DISCO-CMB
 (`tests/test_init.py`). DISCO-CMB relies on `solve_eb(cosmologies, k, a,
-keep=names, extra=components, inputs=..., error_weights=...)`,
+extra=components, keep=names, inputs=..., error_weights=...)`,
 `solve_inputs`, `state_names`, `joint_model`, `A_START`, `H100` and
 `Component`. A CMB change that seems to need a private name should add to
 `__init__.py` instead, and changing `__init__.py` means running DISCO-CMB's

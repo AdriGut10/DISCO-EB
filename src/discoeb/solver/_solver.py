@@ -33,13 +33,21 @@ from ._kernel import (
 )
 
 
+def _flat_names(keep) -> tuple[str, ...]:
+    """Return the names of ``keep``, a name or a sequence of names and sequences of names, flattened in order."""
+
+    if isinstance(keep, str):
+        return (keep,)
+    return tuple(name for item in keep for name in _flat_names(item))
+
+
 def solve_eb(
     cosmologies: Model | Sequence[Model],
     k_values,
     a,
     *,
-    keep: Sequence[str] | None = None,
     extra=(),
+    keep: Sequence[str | Sequence[str]] | None = None,
     inputs=None,
     rtol: float = PERTURB_RTOL,
     atol: float = PERTURB_ATOL,
@@ -75,8 +83,15 @@ def solve_eb(
         Every launch starts there, so a first value equal to it records the
         initial state. Keep ``tau`` for the conformal time at each ``a``.
         Its value at 1 is the conformal age.
+    extra
+        Components to append to the model for the hook: stateless
+        :class:`~discoeb.components.Component` subclasses whose providers
+        read the model's quantities and add their own (DISCO-CMB's
+        line-of-sight sources). The hook cache tells them apart by class.
     keep
-        Names of the quantities to record. A name is a state element
+        Names of the quantities to record, or sequences of names, which are
+        flattened in order: ``[LineOfSightSources.keep, "delta_c"]`` keeps a
+        component's list and one more name. A name is a state element
         (:meth:`~discoeb.models.Model.state_names`, or the recombination
         block's ``tau``, ``thermo_0``, ``thermo_1``, ``thermo_2``, ``kappa``,
         ``kappa_reio``) or a quantity the model provides, such as the
@@ -86,11 +101,6 @@ def solve_eb(
         perturbations read of it (``tau``, ``opacity``, ``cs2``, the
         recombination block's states), comes from the background's own
         saves, once per cosmology, unless nothing else is kept.
-    extra
-        Components to append to the model for the hook: stateless
-        :class:`~discoeb.components.Component` subclasses whose providers
-        read the model's quantities and add their own (DISCO-CMB's
-        line-of-sight sources). The hook cache tells them apart by class.
     inputs
         ``{name: values}`` of parameter-row columns
         (:func:`solve_inputs` names them) to set in place of those the
@@ -158,7 +168,7 @@ def solve_eb(
 
     model, dicts = _batch_of(cosmologies)
     n_cosmo = len(dicts)
-    names = tuple(model.state_names() if keep is None else keep)
+    names = tuple(model.state_names()) if keep is None else _flat_names(keep)
     if len(set(names)) != len(names):
         raise ValueError(f"keep names a quantity twice: {names}")
 
