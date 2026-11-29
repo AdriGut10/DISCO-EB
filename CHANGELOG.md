@@ -5,6 +5,14 @@ Releases are cut by python-semantic-release from the Conventional Commits on
 
 <!-- version list -->
 
+## v2.3.0 (2026-11-29)
+
+### Features
+
+- **solver**: Flatten nested names in keep
+  ([`85266f2`](https://github.com/cosmo-sims/DISCO-EB/commit/85266f2f836f96d9a2ff31cc964ac104c07d62a4))
+
+
 ## v2.2.1 (2026-11-28)
 
 ### Build System
