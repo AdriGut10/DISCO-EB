@@ -221,8 +221,9 @@ class Model(Recombination):
         them). The cosmology then holds that value in place of the computed
         one, the solve's parameter rows take it, and a derivative reaches it
         like any parameter:
-        ``jacfwd(lambda w: f(planck.replace(omega_g=w)))(derived_parameters(planck)["omega_g"])``.
-        The value stays when a parameter it is computed from changes.
+        ``jacfwd(lambda w: f(planck.replace(omega_g=w)))(planck.omega_g)``.
+        ``planck.omega_g`` reads the value set, else the one the parameters
+        imply. The value stays when a parameter it is computed from changes.
         """
 
         cls = type(self)
@@ -241,6 +242,23 @@ class Model(Recombination):
         return cosmology
 
     __replace__ = replace
+
+    def __getattribute__(self, name):
+        # A derived column of the parameter row reads as a parameter does:
+        # the value replace set, else the one the parameters imply. Its name
+        # is also the provider method the class inherits from a component,
+        # which the equations take from the component classes, never from a
+        # cosmology.
+        if name[0] != "_" and name in _derived_names(
+            object.__getattribute__(self, "__class__")
+        ):
+            overrides = object.__getattribute__(self, "_overrides")
+            if name in overrides:
+                return overrides[name]
+            from ..solver._solver import derived_parameters
+
+            return derived_parameters(self)[name][0]
+        return object.__getattribute__(self, name)
 
     def __setattr__(self, name, value):
         raise AttributeError(f"a cosmology is immutable: use replace({name}=...)")
@@ -623,13 +641,20 @@ def _unflatten(cls: type[Model], names: tuple, leaves) -> Model:
     return cosmology
 
 
+_DERIVED_NAMES: dict[type, frozenset[str]] = {}
+
+
 def _derived_names(model: type[Model]) -> frozenset[str]:
     """Return the derived columns of ``model``'s parameter row: what it computes from its parameters for the kernel."""
 
-    from ..solver._kernel import parameter_layout
+    names = _DERIVED_NAMES.get(model)
+    if names is None:
+        from ..solver._kernel import parameter_layout
 
-    layout = parameter_layout(model)
-    return frozenset(name for name, _ in layout.values) - set(model._keys)
+        layout = parameter_layout(model)
+        names = frozenset(name for name, _ in layout.values) - set(model._keys)
+        _DERIVED_NAMES[model] = names
+    return names
 
 
 def _documented(cls: type[Model]) -> str:

@@ -365,7 +365,9 @@ solve_eb`).
   value at `a = 1` is the conformal age).
 - `keep` takes names and sequences of names, flattened in order
   (2026-11-29). `cosmology.replace(omega_g=...)` sets a derived column of
-  the parameter row (`derived_parameters` returns them, computed or set)
+  the parameter row (`derived_parameters` returns them, computed or set,
+  and `cosmology.omega_g` reads one: `Model.__getattribute__` answers the
+  derived names before the provider methods the class inherits)
   in place of the computed one, a pytree leaf that derivatives reach; it
   stays when a parameter it is computed from changes, and in a mixed batch
   the others keep their computed value. It replaced `solve_eb(inputs=)`

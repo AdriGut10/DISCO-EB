@@ -1008,8 +1008,10 @@ def test_replace_sets_derived_columns():
         return float(derived_parameters(cosmology)["omega_g"][0])
 
     computed = omega_g(planck)
+    # it reads as a parameter does, the computed value until one is set
+    assert float(planck.omega_g) == computed
     changed = planck.replace(omega_g=1.01 * computed)
-    assert omega_g(changed) == 1.01 * computed
+    assert omega_g(changed) == float(changed.omega_g) == 1.01 * computed
     # a parameter change keeps the set value, and the set value is a leaf
     assert omega_g(changed.replace(T_cmb=2.8)) == 1.01 * computed
     leaves, tree = jax.tree.flatten(changed)
@@ -1025,10 +1027,10 @@ def test_derived_columns_through_replace():
 
     import jax
 
-    from discoeb import LCDM, derived_parameters, solve_eb
+    from discoeb import LCDM, solve_eb
 
     planck = cosmologies_of(LCDM, _perturbed_cosmologies(1)[0])
-    omega_g = derived_parameters(planck)["omega_g"][0]
+    omega_g = planck.omega_g
     a = np.array([1.0])
 
     def kept(w, **settings):
