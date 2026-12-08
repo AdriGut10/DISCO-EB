@@ -204,11 +204,13 @@ def _restrict(pattern: np.ndarray, indices) -> np.ndarray:
 
 
 def modax():
-    """Return the modax module, set to single precision."""
+    """Return the modax module, set to DISCO's precision: single unless ``DISCO_PRECISION=double``."""
 
     import modax as module
 
-    if module.precision != "single":
+    from ..components._component import SINGLE_PRECISION
+
+    if SINGLE_PRECISION and module.precision != "single":
         module.set_precision("single")
     return module
 

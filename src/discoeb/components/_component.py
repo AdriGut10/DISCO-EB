@@ -102,15 +102,25 @@ cuda = _Ambient("cuda")
 """``numba_cuda_mlir.cuda`` inside a compiled provider: ``cuda.local.array(N, float64)``."""
 
 float64 = _Ambient("float64")
-"""The working real type: ``numba_cuda_mlir.types.float32`` inside a compiled provider,
-since the kernels work in single precision, and ``numpy.float64`` on the host."""
+"""The working real type inside a compiled provider: ``numba_cuda_mlir.types.float32``,
+or ``float64`` under ``DISCO_PRECISION=double``."""
+
+
+SINGLE_PRECISION = os.environ.get("DISCO_PRECISION", "single") != "double"
+"""Whether the kernels work in single precision, the default. ``DISCO_PRECISION=double``
+(set before the import) builds them in double, eight times slower on a consumer GPU. On a
+Blackwell GPU (sm_120) single-precision perturbation solves take no step; double ones do."""
 
 
 def _device_names():
     from numba_cuda_mlir import cuda as cuda_module
     from numba_cuda_mlir import types as cuda_types
 
-    return {"cuda": cuda_module, "float64": cuda_types.float32}
+    real = cuda_types.float32 if SINGLE_PRECISION else cuda_types.float64
+    return {
+        "cuda": cuda_module,
+        "float64": real,  # the working precision: single unless DISCO_PRECISION=double
+    }
 
 
 _HOST_NAMES = {
